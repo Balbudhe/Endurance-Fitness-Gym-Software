@@ -9,7 +9,6 @@ const { isSmtpConfigured, sendMembershipReminderEmail } = require('../services/e
 const {
   REMINDER_KINDS,
   buildReminderContent,
-  wrapHtml,
 } = require('../services/membershipReminderMessages');
 
 // Usage:
@@ -71,7 +70,8 @@ const run = async () => {
         to: email,
         subject: content.subject,
         text: content.text,
-        html: wrapHtml(content.text),
+        gymName,
+        fromName: gymName,
       });
       console.log(`${label} email sent to ${email}`);
     }

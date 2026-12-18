@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
-import { Clock, Dumbbell, Mail, MapPin, Phone, Plus, RotateCcw, Search, Trash2, UserPlus } from 'lucide-react';
+import { Clock, Dumbbell, Mail, MapPin, Pencil, Phone, Plus, RotateCcw, Search, Trash2, UserPlus } from 'lucide-react';
+import { batchesToState, emptyBatchState, stateToBatches, validateBatchState } from '../../utils/batches';
 import api from '../../services/api';
 import { useBranch } from '../../context/BranchContext';
 import { useToast } from '../../context/ToastContext';
@@ -15,9 +16,18 @@ import EmptyState from '../../components/common/EmptyState';
 import BatchChips from '../../components/common/BatchChips';
 import { statusBadge } from '../../components/common/Badge';
 import { formatDate, initials, cn } from '../../utils/format';
-import { emptyBatchState, stateToBatches, validateBatchState } from '../../utils/batches';
 import { useDebounce } from '../../hooks/useDebounce';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
+
+const toDateInput = (value) => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
 
 export default function OwnerTrainers() {
   const { selectedBranch, branches, currentBranch } = useBranch();
@@ -37,6 +47,7 @@ export default function OwnerTrainers() {
   const [batchError, setBatchError] = useState('');
   const [confirmTrainer, setConfirmTrainer] = useState(null);
   const [removing, setRemoving] = useState(false);
+  const [editing, setEditing] = useState(null);
 
   const load = async () => {
     setLoading(true);
@@ -68,7 +79,14 @@ export default function OwnerTrainers() {
     };
   }, [rows, pagination]);
 
-  const onCreate = async (values) => {
+  const closeModal = () => {
+    if (saving) return;
+    setOpen(false);
+    setEditing(null);
+    setBatchError('');
+  };
+
+  const onSave = async (values) => {
     const timingError = validateBatchState(batchState);
     if (timingError) {
       setBatchError(timingError);
@@ -76,15 +94,35 @@ export default function OwnerTrainers() {
     }
     setSaving(true);
     try {
-      await api.post('/trainers', { ...values, batches: stateToBatches(batchState) });
-      toast.push('Trainer created');
+      const payload = {
+        name: values.name,
+        email: values.email,
+        phone: values.phone,
+        branchId: values.branchId,
+        joiningDate: values.joiningDate,
+        experience: values.experience,
+        specialization: values.specialization,
+        batches: stateToBatches(batchState),
+      };
+      if (editing) {
+        if (values.password?.trim()) payload.password = values.password.trim();
+        await api.put(`/trainers/${editing._id}`, payload);
+        toast.push('Trainer updated');
+      } else {
+        await api.post('/trainers', { ...payload, password: values.password });
+        toast.push('Trainer created');
+      }
       setOpen(false);
+      setEditing(null);
       reset({ joiningDate: new Date().toISOString().slice(0, 10) });
       setBatchState(emptyBatchState());
       setBatchError('');
       load();
     } catch (error) {
-      toast.push(error.response?.data?.message || 'Could not create trainer', 'error');
+      toast.push(
+        error.response?.data?.message || (editing ? 'Could not update trainer' : 'Could not create trainer'),
+        'error'
+      );
     } finally {
       setSaving(false);
     }
@@ -116,11 +154,35 @@ export default function OwnerTrainers() {
   };
 
   const openCreate = () => {
+    setEditing(null);
     reset({
+      name: '',
+      email: '',
+      password: '',
+      phone: '',
+      experience: '',
+      specialization: '',
       joiningDate: new Date().toISOString().slice(0, 10),
       branchId: selectedBranch !== 'ALL' ? selectedBranch : '',
     });
     setBatchState(emptyBatchState());
+    setBatchError('');
+    setOpen(true);
+  };
+
+  const openEdit = (trainer) => {
+    setEditing(trainer);
+    reset({
+      name: trainer.name || '',
+      email: trainer.email || '',
+      password: '',
+      phone: trainer.phone || '',
+      experience: trainer.experience || '',
+      specialization: trainer.specialization || '',
+      joiningDate: toDateInput(trainer.joiningDate),
+      branchId: trainer.branchId?._id || trainer.branchId || '',
+    });
+    setBatchState(batchesToState(trainer.batches));
     setBatchError('');
     setOpen(true);
   };
@@ -234,29 +296,39 @@ export default function OwnerTrainers() {
                     ) : null}
                   </div>
                 </Link>
-                <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-5 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-5 py-3">
                   <Link to={`/owner/trainers/${trainer._id}`} className="text-xs font-medium text-brand-700">
                     View profile →
                   </Link>
-                  {trainer.status === 'inactive' ? (
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => restoreTrainer(trainer)}
+                      onClick={() => openEdit(trainer)}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >
-                      <RotateCcw size={12} />
-                      Restore
+                      <Pencil size={12} />
+                      Edit
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmTrainer(trainer)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-red-100 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
-                    >
-                      <Trash2 size={12} />
-                      Remove
-                    </button>
-                  )}
+                    {trainer.status === 'inactive' ? (
+                      <button
+                        type="button"
+                        onClick={() => restoreTrainer(trainer)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <RotateCcw size={12} />
+                        Restore
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmTrainer(trainer)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-100 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                      >
+                        <Trash2 size={12} />
+                        Remove
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}
@@ -265,8 +337,8 @@ export default function OwnerTrainers() {
         </>
       )}
 
-      <Modal open={open} title="Add trainer" onClose={() => setOpen(false)} wide>
-        <form onSubmit={handleSubmit(onCreate)} className="space-y-5">
+      <Modal open={open} title={editing ? 'Edit trainer' : 'Add trainer'} onClose={closeModal} wide>
+        <form onSubmit={handleSubmit(onSave)} className="space-y-5">
           <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-4">
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-800">
               <UserPlus size={16} />
@@ -283,12 +355,19 @@ export default function OwnerTrainers() {
                   {...register('email', { required: 'Required' })}
                 />
               </FormField>
-              <FormField label="Password" error={errors.password?.message}>
+              <FormField
+                label={editing ? 'New password' : 'Password'}
+                error={errors.password?.message}
+              >
                 <PasswordInput
-                  placeholder="Min 8 characters"
+                  placeholder={editing ? 'Leave blank to keep current' : 'Min 8 characters'}
                   {...register('password', {
-                    required: 'Required',
-                    minLength: { value: 8, message: 'Min 8 characters' },
+                    required: editing ? false : 'Required',
+                    validate: (value) => {
+                      if (editing && !String(value || '').trim()) return true;
+                      if (String(value || '').length < 8) return 'Min 8 characters';
+                      return true;
+                    },
                   })}
                 />
               </FormField>
@@ -317,11 +396,12 @@ export default function OwnerTrainers() {
               <FormField label="Joining date">
                 <input type="date" {...register('joiningDate')} />
               </FormField>
-              <div className="sm:col-span-2">
-                <FormField label="Experience">
-                  <input placeholder="e.g. 4 years" {...register('experience')} />
-                </FormField>
-              </div>
+              <FormField label="Specialization">
+                <input placeholder="e.g. Strength" {...register('specialization')} />
+              </FormField>
+              <FormField label="Experience">
+                <input placeholder="e.g. 4 years" {...register('experience')} />
+              </FormField>
             </div>
           </div>
 
@@ -338,13 +418,15 @@ export default function OwnerTrainers() {
 
           <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-500">
             <Mail size={14} className="mt-0.5 shrink-0" />
-            The trainer will sign in with this email and password.
+            {editing
+              ? 'The trainer signs in with this email. Leave password blank to keep the current one.'
+              : 'The trainer will sign in with this email and password.'}
           </div>
 
           <div className="flex gap-2 pt-1">
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={closeModal}
               className="flex-1 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700"
             >
               Cancel
@@ -357,7 +439,7 @@ export default function OwnerTrainers() {
                 saving && 'opacity-60'
               )}
             >
-              {saving ? 'Creating...' : 'Create trainer'}
+              {saving ? (editing ? 'Saving...' : 'Creating...') : editing ? 'Save changes' : 'Create trainer'}
             </button>
           </div>
         </form>

@@ -1,5 +1,6 @@
 const asyncHandler = require('../utils/asyncHandler');
 const Gym = require('../models/platform/Gym');
+const { toPublicPath } = require('../config/cloudStorage');
 
 const publicGym = (gym) => ({
   id: gym._id,
@@ -13,7 +14,11 @@ const publicGym = (gym) => ({
 });
 
 exports.getSettings = asyncHandler(async (req, res) => {
-  res.json({ gym: publicGym(req.gym) });
+  const owner = await req.models.User.findById(req.user.userId).select('profilePhoto');
+  res.json({
+    gym: publicGym(req.gym),
+    profilePhoto: owner?.profilePhoto || null,
+  });
 });
 
 exports.updateSettings = asyncHandler(async (req, res) => {
@@ -32,6 +37,25 @@ exports.updateSettings = asyncHandler(async (req, res) => {
   }
 
   res.json({ gym: publicGym(gym) });
+});
+
+exports.updatePhoto = asyncHandler(async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ message: 'Choose a profile photo to upload' });
+  }
+  const user = await req.models.User.findById(req.user.userId);
+  if (!user) return res.status(404).json({ message: 'User not found' });
+  user.profilePhoto = toPublicPath('owners', req.file.filename);
+  await user.save();
+  res.json({ profilePhoto: user.profilePhoto });
+});
+
+exports.removePhoto = asyncHandler(async (req, res) => {
+  const user = await req.models.User.findById(req.user.userId);
+  if (!user) return res.status(404).json({ message: 'User not found' });
+  user.profilePhoto = null;
+  await user.save();
+  res.json({ profilePhoto: null });
 });
 
 exports.updateProfile = asyncHandler(async (req, res) => {

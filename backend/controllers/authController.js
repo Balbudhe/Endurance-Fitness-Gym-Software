@@ -52,6 +52,7 @@ const publicUser = (user, gym, extra = {}) => ({
   role: user.role,
   branchId: user.branchId || null,
   trainerId: user.trainerId || null,
+  profilePhoto: user.profilePhoto || null,
   gymId: gym._id,
   gymName: gym.name,
   gymSlug: gym.slug,

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { CreditCard, Pencil, Plus, Sparkles } from 'lucide-react';
+import { CreditCard, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import Skeleton from '../../components/common/Skeleton';
 import Modal from '../../components/common/Modal';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import FormField from '../../components/forms/FormField';
 import EmptyState from '../../components/common/EmptyState';
 import { statusBadge } from '../../components/common/Badge';
@@ -26,6 +27,8 @@ export default function MembershipPlans() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(null);
+  const [removing, setRemoving] = useState(false);
   const { register, handleSubmit, reset, formState: { errors } } = useForm({
     defaultValues,
   });
@@ -99,6 +102,21 @@ export default function MembershipPlans() {
       toast.push(error.response?.data?.message || 'Could not save plan', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const removePlan = async () => {
+    if (!deleting) return;
+    setRemoving(true);
+    try {
+      await api.delete(`/membership-plans/${deleting._id}`);
+      toast.push('Plan deleted');
+      setDeleting(null);
+      load();
+    } catch (error) {
+      toast.push(error.response?.data?.message || 'Could not delete plan', 'error');
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -195,14 +213,24 @@ export default function MembershipPlans() {
                   <Sparkles size={13} className="text-brand-600" />
                   Gym-wide plan
                 </span>
-                <button
-                  type="button"
-                  onClick={() => openEdit(plan)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
-                >
-                  <Pencil size={14} />
-                  Edit
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openEdit(plan)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+                  >
+                    <Pencil size={14} />
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleting(plan)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-sm font-medium text-rose-600 transition hover:bg-rose-50"
+                  >
+                    <Trash2 size={14} />
+                    Delete
+                  </button>
+                </div>
               </div>
             </div>
           ))}
@@ -294,6 +322,22 @@ export default function MembershipPlans() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={!!deleting}
+        title="Delete plan"
+        message={
+          deleting
+            ? `Delete ${deleting.name}? This cannot be undone. Plans already used by members cannot be deleted — set those to inactive instead.`
+            : ''
+        }
+        confirmLabel={removing ? 'Deleting...' : 'Delete plan'}
+        danger
+        onConfirm={removePlan}
+        onClose={() => {
+          if (!removing) setDeleting(null);
+        }}
+      />
     </div>
   );
 }

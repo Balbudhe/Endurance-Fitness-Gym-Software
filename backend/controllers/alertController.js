@@ -1,8 +1,9 @@
 const asyncHandler = require('../utils/asyncHandler');
 const { expiryFilter, daysUntilExpiry } = require('../services/membershipService');
-const { isSmtpConfigured, safeSendMembershipReminderEmail } = require('../services/emailService');
-const { isTextbeeConfigured, safeSendTextbeeSms } = require('../services/textbeeService');
-const { safeSendSms, isSmsConfigured } = require('../services/smsService');
+const {
+  isSmtpConfigured,
+  safeSendMembershipReminderEmail,
+} = require('../services/emailService');
 const toPlain = (doc) => {
   if (!doc) return doc;
   const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
@@ -37,36 +38,94 @@ const TEMPLATES = {
   renewal_reminder: {
     key: 'renewal_reminder',
     label: 'Renewal reminder',
-    subject: 'Renew your membership at {{gymName}}',
+    subject: 'Membership renewal reminder from {{gymName}}',
     body:
-      'Hi {{firstName}}, your membership at {{gymName}} ends on {{expiryDate}}. Renew soon to keep training without interruption.',
+      'Hi {{memberName}},\n\n' +
+      'Your membership at {{gymName}} ends on {{expiryDate}}.\n\n' +
+      'Please renew soon so you can keep training without a break.\n\n' +
+      'See you at the gym,\n{{gymName}}',
+    whatsappBody:
+      'Hi {{memberName}} 👋\n\n' +
+      'Your membership at *{{gymName}}* ends on *{{expiryDate}}* 📅\n\n' +
+      'Please renew soon so you can keep training without a break 💪\n\n' +
+      'See you at the gym,\n{{gymName}}',
   },
   fee_reminder: {
     key: 'fee_reminder',
     label: 'Fee reminder',
-    subject: 'Fee reminder from {{gymName}}',
+    subject: 'Membership fee reminder from {{gymName}}',
     body:
-      'Hi {{firstName}}, a friendly reminder from {{gymName}} about your membership fee. Please clear dues at your earliest convenience.',
+      'Hi {{memberName}},\n\n' +
+      'This is a reminder from {{gymName}} about your membership fee.\n\n' +
+      'Please clear any pending dues so your access stays active.\n\n' +
+      'Thank you,\n{{gymName}}',
+    whatsappBody:
+      'Hi {{memberName}} 👋\n\n' +
+      'This is a reminder from *{{gymName}}* about your membership fee.\n\n' +
+      'Please clear any pending dues so your access stays active ✅\n\n' +
+      'Thank you,\n{{gymName}}',
   },
   membership_expired: {
     key: 'membership_expired',
     label: 'Membership expired',
     subject: 'Your membership at {{gymName}} has expired',
     body:
-      'Hi {{firstName}}, your membership at {{gymName}} expired on {{expiryDate}}. Visit us to renew and continue your fitness journey.',
+      'Hi {{memberName}},\n\n' +
+      'Your membership at {{gymName}} expired on {{expiryDate}}.\n\n' +
+      'Please visit us to renew so you can continue training.\n\n' +
+      'Thank you,\n{{gymName}}',
+    whatsappBody:
+      'Hi {{memberName}} 👋\n\n' +
+      'Your membership at *{{gymName}}* expired on *{{expiryDate}}*.\n\n' +
+      'Please visit us to renew so you can continue training 💪\n\n' +
+      'Thank you,\n{{gymName}}',
+  },
+  welcome_back: {
+    key: 'welcome_back',
+    label: 'Welcome / motivation',
+    subject: 'A note from {{gymName}}',
+    body:
+      'Hi {{memberName}},\n\n' +
+      'We miss you at {{gymName}}.\n\n' +
+      'Whenever you are ready, come back and continue your fitness goals with us.\n\n' +
+      'See you soon,\n{{gymName}}',
+    whatsappBody:
+      'Hi {{memberName}} 👋\n\n' +
+      'We miss you at *{{gymName}}* 💪\n\n' +
+      'Whenever you are ready, come back and continue your fitness goals with us.\n\n' +
+      'See you soon,\n{{gymName}}',
   },
   gym_notice: {
     key: 'gym_notice',
     label: 'Gym notice',
-    subject: 'Notice from {{gymName}}',
-    body: 'Hi {{firstName}}, a quick notice from {{gymName}}: {{customMessage}}',
+    subject: 'Update from {{gymName}}',
+    body:
+      'Hi {{memberName}},\n\n' +
+      'A quick notice from {{gymName}}:\n\n' +
+      '{{customMessage}}\n\n' +
+      'Thank you,\n{{gymName}}',
+    whatsappBody:
+      'Hi {{memberName}} 👋\n\n' +
+      'A quick notice from *{{gymName}}*:\n\n' +
+      '{{customMessage}}\n\n' +
+      'Thank you,\n{{gymName}}',
   },
   festive_offer: {
     key: 'festive_offer',
     label: 'Offer / promotion',
-    subject: 'Special offer from {{gymName}}',
+    subject: 'An update from {{gymName}}',
     body:
-      'Hi {{firstName}}, {{gymName}} has a special offer for you! {{customMessage}} Reply or visit the gym to know more.',
+      'Hi {{memberName}},\n\n' +
+      '{{gymName}} has an update for you.\n\n' +
+      '{{customMessage}}\n\n' +
+      'Reply to this message or visit the gym to know more.\n\n' +
+      'Thank you,\n{{gymName}}',
+    whatsappBody:
+      'Hi {{memberName}} 👋\n\n' +
+      '*{{gymName}}* has an update for you 🎁\n\n' +
+      '{{customMessage}}\n\n' +
+      'Reply here or visit the gym to know more.\n\n' +
+      'Thank you,\n{{gymName}}',
   },
 };
 
@@ -82,12 +141,17 @@ const formatExpiry = (value) => {
 
 const firstNameOf = (name = '') => String(name).trim().split(/\s+/)[0] || 'there';
 
-const personalize = (template, { firstName, gymName, expiryDate, customMessage }) =>
-  String(template || '')
-    .replace(/\{\{firstName\}\}/g, firstName || 'there')
+const personalize = (template, { memberName, firstName, gymName, expiryDate, customMessage }) => {
+  const fullName = String(memberName || firstName || 'Member').trim() || 'Member';
+  const shortName = firstName || firstNameOf(fullName);
+  return String(template || '')
+    .replace(/\{\{memberName\}\}/g, fullName)
+    .replace(/\{\{fullName\}\}/g, fullName)
+    .replace(/\{\{firstName\}\}/g, shortName || 'there')
     .replace(/\{\{gymName\}\}/g, gymName || 'our gym')
     .replace(/\{\{expiryDate\}\}/g, formatExpiry(expiryDate))
     .replace(/\{\{customMessage\}\}/g, customMessage || '');
+};
 
 const trainerMemberScope = (req) => {
   if (req.user?.role !== 'TRAINER' || !req.user.trainerId) return {};
@@ -111,24 +175,6 @@ const audienceWhere = (audienceKey, branchFilter, req) => {
 };
 
 const memberSelect = 'name phone email expiryDate status memberCode';
-
-const wrapHtml = (text) =>
-  `<div style="font-family:Arial,sans-serif;line-height:1.5;color:#0f172a;"><p>${String(text || '')
-    .split('\n')
-    .map((line) => line.replace(/</g, '&lt;').replace(/>/g, '&gt;'))
-    .join('<br/>')}</p></div>`;
-
-const sendSmsChannel = async ({ to, message }) => {
-  if (isTextbeeConfigured()) {
-    const result = await safeSendTextbeeSms({ to, message });
-    return { sent: !!result?.sent, reason: result?.reason };
-  }
-  if (isSmsConfigured()) {
-    const sent = await safeSendSms({ to, message });
-    return { sent: !!sent, reason: sent ? null : 'sms_failed' };
-  }
-  return { sent: false, reason: 'not_configured' };
-};
 
 const {
   buildWhatsAppUrl,
@@ -173,8 +219,9 @@ exports.listTemplates = asyncHandler(async (_req, res) => {
       key: t.key,
       label: t.label,
       subject: t.subject,
-      bodyPreview: t.body,
-      placeholders: ['firstName', 'gymName', 'expiryDate', 'customMessage'],
+      bodyPreview: t.whatsappBody || t.body,
+      emailPreview: t.body,
+      placeholders: ['memberName', 'firstName', 'gymName', 'expiryDate', 'customMessage'],
     })),
   });
 });
@@ -183,6 +230,7 @@ exports.sendAlert = asyncHandler(async (req, res) => {
   const audienceKey = String(req.body.audienceKey || '').trim();
   const templateKey = String(req.body.templateKey || '').trim();
   const customMessage = String(req.body.customMessage || '').trim();
+  const channel = String(req.body.channel || 'both').trim();
   const memberIds = Array.isArray(req.body.memberIds)
     ? req.body.memberIds.map((id) => String(id)).filter(Boolean)
     : [];
@@ -191,6 +239,12 @@ exports.sendAlert = asyncHandler(async (req, res) => {
   const template = TEMPLATES[templateKey];
   if (!audience) return res.status(400).json({ message: 'Invalid audience' });
   if (!template) return res.status(400).json({ message: 'Invalid template' });
+  if (!['email', 'whatsapp', 'both'].includes(channel)) {
+    return res.status(400).json({ message: 'Invalid send channel' });
+  }
+
+  const sendEmail = channel === 'email' || channel === 'both';
+  const sendWhatsapp = channel === 'whatsapp' || channel === 'both';
 
   let members = [];
   if (memberIds.length) {
@@ -223,56 +277,59 @@ exports.sendAlert = asyncHandler(async (req, res) => {
   let failedCount = 0;
 
   for (const member of members) {
-    const firstName = firstNameOf(member.name);
-    const text = personalize(template.body, {
+    const memberName = String(member.name || '').trim() || 'Member';
+    const firstName = firstNameOf(memberName);
+    const vars = {
+      memberName,
       firstName,
       gymName,
       expiryDate: member.expiryDate,
       customMessage,
-    });
-    const subject = personalize(template.subject, {
-      firstName,
-      gymName,
-      expiryDate: member.expiryDate,
-      customMessage,
-    });
+    };
+    const emailText = personalize(template.body, vars);
+    const emailSubject = personalize(template.subject, vars);
+    const text = personalize(template.whatsappBody || template.body, vars);
 
     let emailSent = false;
     let smsSent = false;
     let whatsappSent = false;
     const problems = [];
-    const whatsappUrl = member.phone ? buildWhatsAppUrl(member.phone, text) : null;
+    const whatsappUrl =
+      sendWhatsapp && member.phone ? buildWhatsAppUrl(member.phone, text) : null;
 
-    if (member.email) {
-      if (!isSmtpConfigured()) {
+    if (sendEmail) {
+      if (!member.email) {
+        problems.push('no_email');
+      } else if (!isSmtpConfigured()) {
         problems.push('email_not_configured');
       } else {
         const emailResult = await safeSendMembershipReminderEmail({
           to: member.email,
-          subject,
-          text,
-          html: wrapHtml(text),
+          subject: emailSubject,
+          text: emailText,
+          gymName,
+          fromName: gymName,
         });
         emailSent = !!emailResult?.sent;
         if (!emailSent) problems.push(emailResult?.reason || 'email_failed');
       }
     }
 
-    if (member.phone) {
-      const smsResult = await sendSmsChannel({ to: member.phone, message: text });
-      smsSent = !!smsResult.sent;
-      if (!smsSent) problems.push(smsResult.reason || 'sms_failed');
-
-      if (isWhatsAppApiConfigured()) {
+    if (sendWhatsapp) {
+      if (!member.phone) {
+        problems.push('no_phone');
+      } else if (isWhatsAppApiConfigured()) {
         const waResult = await sendWhatsAppApiMessage({ to: member.phone, message: text });
         whatsappSent = !!waResult.sent;
         if (!whatsappSent) problems.push(waResult.reason || 'whatsapp_api_failed');
       }
     }
 
-    const ok = emailSent || smsSent || whatsappSent || Boolean(whatsappUrl);
-    if (emailSent || smsSent || whatsappSent) deliveredCount += 1;
-    else if (!whatsappUrl) failedCount += 1;
+    const emailOk = !sendEmail || emailSent;
+    const whatsappOk = !sendWhatsapp || whatsappSent || Boolean(whatsappUrl);
+    const ok = emailOk && whatsappOk;
+    if (ok) deliveredCount += 1;
+    else failedCount += 1;
 
     recipients.push({
       memberId: member._id,
@@ -283,18 +340,23 @@ exports.sendAlert = asyncHandler(async (req, res) => {
       smsSent,
       whatsappSent,
       whatsappUrl,
-      message: text,
+      message: sendWhatsapp ? text : emailText,
+      channel,
       ok,
       problems,
     });
   }
 
-  const preview = personalize(template.body, {
-    firstName: firstNameOf(members[0].name),
-    gymName,
-    expiryDate: members[0].expiryDate,
-    customMessage,
-  });
+  const preview = personalize(
+    sendWhatsapp ? template.whatsappBody || template.body : template.body,
+    {
+      memberName: String(members[0].name || '').trim() || 'Member',
+      firstName: firstNameOf(members[0].name),
+      gymName,
+      expiryDate: members[0].expiryDate,
+      customMessage,
+    }
+  );
 
   const campaign = await req.models.AlertCampaign.create({
     title: template.label,
@@ -325,9 +387,11 @@ exports.sendAlert = asyncHandler(async (req, res) => {
     sentCount: members.length,
     deliveredCount,
     failedCount,
-    whatsappQueue,
+    emailDeliveredCount: recipients.filter((r) => r.emailSent).length,
+    whatsappQueue: sendWhatsapp ? whatsappQueue : [],
     whatsappAutoSent: recipients.filter((r) => r.whatsappSent).length,
     whatsappApiConfigured: isWhatsAppApiConfigured(),
+    channel,
   });
 });
 

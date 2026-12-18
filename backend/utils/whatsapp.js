@@ -16,9 +16,16 @@ const toWhatsAppNumber = (phone, defaultCountry = '91') => {
 const buildWhatsAppUrl = (phone, message = '') => {
   const number = toWhatsAppNumber(phone);
   if (!number) return null;
-  const text = String(message || '').trim();
-  const base = `https://wa.me/${number}`;
-  return text ? `${base}?text=${encodeURIComponent(text)}` : base;
+  const text = String(message || '')
+    .normalize('NFC')
+    .replace(/\uFFFD/g, '')
+    .trim();
+  if (!text) return `https://api.whatsapp.com/send?phone=${number}`;
+  // URLSearchParams encodes emoji as UTF-8 percent-escapes (e.g. %F0%9F%91%8B)
+  const params = new URLSearchParams();
+  params.set('phone', number);
+  params.set('text', text);
+  return `https://api.whatsapp.com/send?${params.toString()}`;
 };
 
 const isWhatsAppApiConfigured = () =>

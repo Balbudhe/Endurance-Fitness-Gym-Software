@@ -115,6 +115,33 @@ exports.updateTrainer = asyncHandler(async (req, res) => {
   ['name', 'phone', 'specialization', 'experience', 'joiningDate', 'status'].forEach((field) => {
     if (req.body[field] !== undefined) trainer[field] = req.body[field];
   });
+
+  let nextEmail;
+  if (req.body.email !== undefined) {
+    nextEmail = String(req.body.email).toLowerCase().trim();
+    if (!nextEmail) {
+      return res.status(400).json({ message: 'Email is required' });
+    }
+    if (nextEmail !== trainer.email) {
+      const [existingUser, existingTrainer] = await Promise.all([
+        req.models.User.findOne({ email: nextEmail, _id: { $ne: trainer.userId } }),
+        req.models.Trainer.findOne({ email: nextEmail, _id: { $ne: trainer._id } }),
+      ]);
+      if (existingUser || existingTrainer) {
+        return res.status(409).json({ message: 'A user with this email already exists' });
+      }
+      trainer.email = nextEmail;
+    }
+  }
+
+  let nextPassword;
+  if (req.body.password !== undefined && String(req.body.password).trim()) {
+    nextPassword = String(req.body.password);
+    if (nextPassword.length < 8) {
+      return res.status(400).json({ message: 'Password must be at least 8 characters' });
+    }
+  }
+
   if (req.body.batches !== undefined) {
     const batches = normalizeBatches(req.body.batches);
     if (!batches.length) {
@@ -126,10 +153,18 @@ exports.updateTrainer = asyncHandler(async (req, res) => {
 
   await trainer.save();
 
-  if (req.body.name || req.body.status === 'inactive' || req.body.status === 'active') {
-    const user = await req.models.User.findById(trainer.userId);
+  if (
+    req.body.name ||
+    nextEmail ||
+    nextPassword ||
+    req.body.status === 'inactive' ||
+    req.body.status === 'active'
+  ) {
+    const user = await req.models.User.findById(trainer.userId).select('+password');
     if (user) {
       if (req.body.name) user.name = req.body.name;
+      if (nextEmail) user.email = nextEmail;
+      if (nextPassword) user.password = await bcrypt.hash(nextPassword, 10);
       if (req.body.status === 'inactive') user.isActive = false;
       if (req.body.status === 'active') user.isActive = true;
       await user.save();

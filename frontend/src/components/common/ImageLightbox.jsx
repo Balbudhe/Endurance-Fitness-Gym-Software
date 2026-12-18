@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import AuthImage from './AuthImage';
 
@@ -17,9 +18,9 @@ export default function ImageLightbox({ open, src, alt = 'Photo', onClose }) {
     };
   }, [open, onClose]);
 
-  if (!open || !src) return null;
+  if (!open || !src || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
       className="fixed inset-0 z-[220] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-[2px]"
       onClick={onClose}
@@ -30,7 +31,7 @@ export default function ImageLightbox({ open, src, alt = 'Photo', onClose }) {
       <button
         type="button"
         onClick={onClose}
-        className="absolute right-4 top-4 z-10 rounded-full bg-white/10 p-2 text-white transition hover:bg-white/20"
+        className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-10 rounded-full bg-white/10 p-2 text-white transition hover:bg-white/20"
         aria-label="Close image"
       >
         <X size={20} />
@@ -45,6 +46,7 @@ export default function ImageLightbox({ open, src, alt = 'Photo', onClose }) {
           className="max-h-[90vh] max-w-[92vw] !object-contain"
         />
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

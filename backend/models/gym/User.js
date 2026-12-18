@@ -8,6 +8,7 @@ const userSchema = new Schema(
     role: { type: String, enum: ['OWNER', 'TRAINER'], required: true },
     branchId: { type: Schema.Types.ObjectId, ref: 'Branch', default: null },
     trainerId: { type: Schema.Types.ObjectId, ref: 'Trainer', default: null },
+    profilePhoto: { type: String, default: null },
     isActive: { type: Boolean, default: true },
     lastLogin: { type: Date, default: null },
   },

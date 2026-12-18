@@ -689,6 +689,7 @@ export default function TrainerAttendancePage() {
         open={!!camera}
         title={camera === 'in' ? 'Check-in selfie' : 'Check-out selfie'}
         helper={locationHelper}
+        cameraOnly
         confirmDisabled={locationState.status === 'loading'}
         confirmLabel={
           locationState.status === 'error'

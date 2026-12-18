@@ -103,16 +103,23 @@ export default function OwnerDashboard() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const load = async () => {
-      setLoading(true);
+    let cancelled = false;
+    const load = async ({ silent = false } = {}) => {
+      if (!silent) setLoading(true);
       try {
         const res = await api.get('/reports/dashboard');
-        setData(res.data);
+        if (!cancelled) setData(res.data);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
     load();
+    const onRefresh = () => load({ silent: true });
+    window.addEventListener('app:refresh', onRefresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('app:refresh', onRefresh);
+    };
   }, [selectedBranch]);
 
   if (loading || !data) {
@@ -125,7 +132,6 @@ export default function OwnerDashboard() {
 
   const stats = data.stats || {};
   const collectedToday = data.collectedToday || { cash: 0, online: 0, total: 0 };
-  const cashInHand = data.cashInHand || { total: collectedToday.cash };
   const endingSoonMembers = data.endingSoonMembers || [];
   const recentPayments = data.recentPayments || [];
   const recentAdmissions = data.recentAdmissions || [];
@@ -184,14 +190,40 @@ export default function OwnerDashboard() {
           to="/owner/payments"
           accent="success"
         />
-        <KpiCard
-          label="Cash today"
-          value={formatMoney(cashInHand.total ?? collectedToday.cash)}
-          hint="Cash portion collected today"
-          icon={Wallet}
+        <Link
           to="/owner/payments"
-          accent="champagne"
-        />
+          className="group block h-full rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm transition hover:border-brand-400/30 hover:bg-[var(--surface-elevated)]"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
+              Cash / Online
+            </p>
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-champagne/15 text-champagne">
+              <Wallet size={16} />
+            </span>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <div className="rounded-xl bg-[var(--surface-muted)] px-2.5 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Cash
+              </p>
+              <p className="mt-0.5 text-lg font-semibold tabular-nums text-[var(--text-primary)]">
+                {formatMoney(collectedToday.cash)}
+              </p>
+            </div>
+            <div className="rounded-xl bg-[var(--surface-muted)] px-2.5 py-2">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                Online
+              </p>
+              <p className="mt-0.5 text-lg font-semibold tabular-nums text-[var(--text-primary)]">
+                {formatMoney(collectedToday.online)}
+              </p>
+            </div>
+          </div>
+          <p className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-brand-600 opacity-100 dark:text-brand-400 sm:opacity-0 sm:transition sm:group-hover:opacity-100">
+            View <ArrowUpRight size={12} />
+          </p>
+        </Link>
         <KpiCard
           label="Staff at the gym"
           value={`${stats.presentToday || 0} / ${stats.totalTrainers || 0}`}

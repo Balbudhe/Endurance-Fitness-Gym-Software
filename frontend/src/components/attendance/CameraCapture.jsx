@@ -11,32 +11,35 @@ const isSecureCameraContext = () => {
   return host === 'localhost' || host === '127.0.0.1';
 };
 
-const describeCameraError = (error) => {
+const describeCameraError = (error, cameraOnly = false) => {
   const name = error?.name || '';
   const message = String(error?.message || '');
   const protocol = typeof window !== 'undefined' ? window.location.protocol : '';
   const host = typeof window !== 'undefined' ? window.location.host : '';
+  const fallback = cameraOnly
+    ? 'Allow camera access and try again.'
+    : 'Use “Take photo” below.';
 
   if (!isSecureCameraContext() || protocol === 'http:') {
     return `Camera is blocked on HTTP. On your phone open: https://${host || 'YOUR-PC-IP:5173'} (tap Advanced → Proceed), then try again.`;
   }
   if (!navigator.mediaDevices?.getUserMedia) {
-    return 'Live camera is not available in this browser. Use “Take photo” below.';
+    return `Live camera is not available in this browser. ${fallback}`;
   }
   if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-    return 'Camera permission is blocked for this site. Allow Camera in browser settings, or use “Take photo” below.';
+    return `Camera permission is blocked for this site. Allow Camera in browser settings. ${cameraOnly ? '' : 'Or use “Take photo” below.'}`.trim();
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-    return 'No camera found. Use “Take photo” below.';
+    return `No camera found. ${fallback}`;
   }
   if (name === 'NotReadableError' || name === 'TrackStartError') {
-    return 'Camera is busy in another app. Close it, or use “Take photo” below.';
+    return `Camera is busy in another app. Close it and try again.${cameraOnly ? '' : ' Or use “Take photo” below.'}`;
   }
   if (name === 'SecurityError') {
-    return `Browser blocked camera for security. Use HTTPS (${protocol}//${host}) or “Take photo” below.`;
+    return `Browser blocked camera for security. Use HTTPS (${protocol}//${host}).${cameraOnly ? '' : ' Or use “Take photo” below.'}`;
   }
-  if (message) return `${message} You can also use “Take photo” below.`;
-  return 'Could not open live camera. Use “Take photo” below.';
+  if (message) return `${message}${cameraOnly ? '' : ' You can also use “Take photo” below.'}`;
+  return `Could not open live camera. ${fallback}`;
 };
 
 export default function CameraCapture({
@@ -47,6 +50,7 @@ export default function CameraCapture({
   helper,
   confirmDisabled = false,
   confirmLabel = 'Confirm & save',
+  cameraOnly = false,
 }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -108,11 +112,11 @@ export default function CameraCapture({
     stop();
 
     if (!isSecureCameraContext()) {
-      setError(describeCameraError({ name: 'SecurityError' }));
+      setError(describeCameraError({ name: 'SecurityError' }, cameraOnly));
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
-      setError(describeCameraError({ name: 'NotSupportedError' }));
+      setError(describeCameraError({ name: 'NotSupportedError' }, cameraOnly));
       return;
     }
 
@@ -139,7 +143,7 @@ export default function CameraCapture({
         const attached = await attachStream(stream);
         if (!attached) {
           stream.getTracks().forEach((t) => t.stop());
-          throw new Error('Camera opened but preview could not start. Try Take photo.');
+          throw new Error('Camera opened but preview could not start. Try again.');
         }
         setInfo('Camera ready — tap Capture photo.');
         setStarting(false);
@@ -151,18 +155,23 @@ export default function CameraCapture({
       }
     }
 
-    setError(describeCameraError(lastError));
+    setError(describeCameraError(lastError, cameraOnly));
     setInfo('');
     setStarting(false);
-  }, [attachStream, clearPreview, stop]);
+  }, [attachStream, cameraOnly, clearPreview, stop]);
 
   const openNativeCamera = () => {
+    if (cameraOnly) return;
     setError('');
     setInfo('Opening your phone camera…');
     fileInputRef.current?.click();
   };
 
   const onNativePhoto = (event) => {
+    if (cameraOnly) {
+      event.target.value = '';
+      return;
+    }
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) {
@@ -180,7 +189,11 @@ export default function CameraCapture({
   const capture = () => {
     const video = videoRef.current;
     if (!video || !streamRef.current) {
-      setError('Live camera is not ready. Tap Open live camera, or use Take photo.');
+      setError(
+        cameraOnly
+          ? 'Live camera is not ready. Tap Open live camera and allow access.'
+          : 'Live camera is not ready. Tap Open live camera, or use Take photo.'
+      );
       return;
     }
     const width = video.videoWidth || 0;
@@ -201,7 +214,7 @@ export default function CameraCapture({
     canvas.toBlob(
       (blob) => {
         if (!blob) {
-          setError('Could not capture photo. Try Take photo instead.');
+          setError(cameraOnly ? 'Could not capture photo. Try again.' : 'Could not capture photo. Try Take photo instead.');
           return;
         }
         const url = URL.createObjectURL(blob);
@@ -248,66 +261,85 @@ export default function CameraCapture({
     setError('');
     setInfo(
       isSecureCameraContext()
-        ? 'Tap Open live camera (Allow when asked), or Take photo.'
-        : describeCameraError({ name: 'SecurityError' })
+        ? cameraOnly
+          ? 'Allow camera access, then tap Capture photo.'
+          : 'Tap Open live camera (Allow when asked), or Take photo.'
+        : describeCameraError({ name: 'SecurityError' }, cameraOnly)
     );
     setStarting(false);
     setLive(false);
     clearPreview();
-    return () => stop();
-  }, [open, stop, clearPreview]);
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    if (cameraOnly && isSecureCameraContext()) {
+      startLiveCamera();
+    }
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      stop();
+    };
+  }, [open, cameraOnly, startLiveCamera, stop, clearPreview]);
 
   if (!open || typeof document === 'undefined') return null;
 
   const insecure = !isSecureCameraContext();
   const hasPreview = Boolean(preview?.url);
 
-  // Portal to body so bottom tab bar (z-50) cannot cover Confirm.
   return createPortal(
-    <div className="fixed inset-0 z-[300] flex items-stretch justify-center sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-[300] flex items-end justify-center p-0 sm:items-center sm:p-4">
       <button
         type="button"
-        className="absolute inset-0 bg-slate-950/80"
+        className="absolute inset-0 z-0 bg-slate-950/80 backdrop-blur-[1px]"
         aria-label="Close camera"
         onClick={close}
       />
 
-      <div className="relative flex h-full w-full max-w-lg flex-col overflow-hidden bg-[var(--surface-card)] text-[var(--text-primary)] shadow-2xl sm:h-auto sm:max-h-[90dvh] sm:rounded-3xl">
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title || 'Camera'}
+        className="relative z-10 flex h-[min(92dvh,calc(100dvh-env(safe-area-inset-top)))] w-full max-w-lg min-h-0 flex-col overflow-hidden rounded-t-3xl border border-[var(--surface-border)] bg-[var(--surface-card)] text-[var(--text-primary)] shadow-2xl sm:h-[min(88dvh,36rem)] sm:rounded-3xl"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--surface-border)] px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:pt-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
               {hasPreview ? 'Review photo' : 'Camera'}
             </p>
-            <h2 className="text-base font-semibold text-slate-900">{title}</h2>
+            <h2 className="truncate text-base font-semibold text-[var(--text-primary)]">{title}</h2>
           </div>
           <button
             type="button"
             onClick={close}
-            className="rounded-full border border-slate-200 p-2 text-slate-500"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--surface-border)] text-[var(--text-muted)]"
             aria-label="Close"
           >
             <X size={16} />
           </button>
         </div>
 
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain px-4 py-3">
           {insecure ? (
-            <div className="rounded-2xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-900">
+            <div className="shrink-0 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
               You are on <strong>{window.location.protocol}//{window.location.host}</strong>. Use{' '}
               <strong>https://</strong> then retry.
             </div>
           ) : null}
 
           {error ? (
-            <div className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-950">
+            <div className="flex shrink-0 items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100">
               <ShieldAlert size={16} className="mt-0.5 shrink-0" />
-              <p>{error}</p>
+              <p className="leading-5">{error}</p>
             </div>
           ) : null}
 
-          {info ? <p className="text-xs leading-5 text-slate-500">{info}</p> : null}
+          {info ? (
+            <p className="shrink-0 text-xs leading-5 text-[var(--text-muted)]">{info}</p>
+          ) : null}
 
-          <div className="relative overflow-hidden rounded-2xl bg-slate-950">
+          <div className="relative min-h-0 flex-1 overflow-hidden rounded-2xl bg-slate-950">
             {!hasPreview ? (
               <>
                 <video
@@ -316,7 +348,7 @@ export default function CameraCapture({
                   muted
                   playsInline
                   className={cn(
-                    'mx-auto aspect-[3/4] max-h-[min(48dvh,420px)] w-full bg-slate-950 object-cover sm:aspect-video sm:max-h-[50dvh]',
+                    'mx-auto h-full max-h-[min(42dvh,22rem)] w-full bg-slate-950 object-cover sm:max-h-[min(38dvh,20rem)]',
                     live ? 'opacity-100' : 'opacity-30'
                   )}
                   style={{ transform: 'scaleX(-1)' }}
@@ -327,7 +359,11 @@ export default function CameraCapture({
                     <p className="text-sm font-medium">
                       {starting ? 'Waiting for permission…' : 'Camera preview'}
                     </p>
-                    <p className="text-xs text-white/60">Tap Open live camera — allow when asked</p>
+                    <p className="text-xs text-white/60">
+                      {cameraOnly
+                        ? 'Allow camera access to take your selfie'
+                        : 'Tap Open live camera — allow when asked'}
+                    </p>
                   </div>
                 ) : null}
               </>
@@ -335,30 +371,39 @@ export default function CameraCapture({
               <img
                 src={preview.url}
                 alt="Captured preview"
-                className="mx-auto max-h-[min(50dvh,440px)] w-full object-contain"
+                className={cn(
+                  'mx-auto w-full object-contain',
+                  error
+                    ? 'max-h-[min(28dvh,14rem)]'
+                    : 'max-h-[min(40dvh,20rem)]'
+                )}
               />
             )}
           </div>
 
-          {helper ? <p className="text-xs leading-5 text-slate-500">{helper}</p> : null}
+          {helper && !error ? (
+            <p className="shrink-0 text-xs leading-5 text-[var(--text-muted)]">{helper}</p>
+          ) : null}
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            capture="user"
-            className="hidden"
-            onChange={onNativePhoto}
-          />
+          {cameraOnly ? null : (
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              capture="user"
+              className="hidden"
+              onChange={onNativePhoto}
+            />
+          )}
         </div>
 
-        <div className="shrink-0 border-t border-[var(--surface-border)] bg-[var(--surface-card)] px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="shrink-0 border-t border-[var(--surface-border)] bg-[var(--surface-card)] px-4 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))]">
           {!hasPreview ? (
             <div className="space-y-2">
               <div className="flex gap-2">
                 <button
                   type="button"
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl border border-slate-200 px-3 py-3.5 text-sm font-medium text-slate-700"
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl border border-[var(--surface-border)] px-3 py-3 text-sm font-medium text-[var(--text-primary)]"
                   onClick={startLiveCamera}
                   disabled={starting || insecure}
                 >
@@ -367,35 +412,44 @@ export default function CameraCapture({
                 </button>
                 <button
                   type="button"
-                  className="flex-[1.15] rounded-2xl bg-slate-900 px-3 py-3.5 text-sm font-semibold text-white disabled:opacity-50"
+                  className="flex-[1.15] rounded-2xl bg-slate-900 px-3 py-3 text-sm font-semibold text-white disabled:opacity-50 dark:bg-white dark:text-slate-900"
                   onClick={capture}
                   disabled={!live || starting}
                 >
                   Capture photo
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={openNativeCamera}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-brand-200 bg-brand-50 px-3 py-3.5 text-sm font-semibold text-brand-700"
-              >
-                <ImagePlus size={16} />
-                Take photo (phone camera)
-              </button>
+              {cameraOnly ? null : (
+                <button
+                  type="button"
+                  onClick={openNativeCamera}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-brand-200 bg-brand-50 px-3 py-3 text-sm font-semibold text-brand-700 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-brand-300"
+                >
+                  <ImagePlus size={16} />
+                  Take photo (phone camera)
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-2">
-              <p className="text-center text-xs font-medium text-emerald-700">
-                Photo ready. Confirm to save attendance.
-              </p>
+              {!error ? (
+                <p className="text-center text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                  Photo ready. Confirm to save attendance.
+                </p>
+              ) : null}
               <div className="flex gap-2">
                 <button
                   type="button"
-                  className="flex-1 rounded-2xl border border-slate-200 px-4 py-3.5 text-sm font-medium text-slate-700"
+                  className="flex-1 rounded-2xl border border-[var(--surface-border)] px-4 py-3 text-sm font-medium text-[var(--text-primary)]"
                   onClick={() => {
                     clearPreview();
-                    setInfo('Choose Open live camera or Take photo.');
+                    setInfo(
+                      cameraOnly
+                        ? 'Allow camera access, then tap Capture photo.'
+                        : 'Choose Open live camera or Take photo.'
+                    );
                     setError('');
+                    if (cameraOnly) startLiveCamera();
                   }}
                   disabled={saving}
                 >
@@ -403,7 +457,7 @@ export default function CameraCapture({
                 </button>
                 <button
                   type="button"
-                  className="inline-flex flex-[1.4] items-center justify-center gap-2 rounded-2xl bg-brand-600 px-4 py-3.5 text-sm font-semibold text-white disabled:opacity-60"
+                  className="inline-flex flex-[1.4] items-center justify-center gap-2 rounded-2xl bg-brand-600 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60"
                   onClick={confirm}
                   disabled={saving}
                 >
@@ -412,7 +466,7 @@ export default function CameraCapture({
                 </button>
               </div>
               {confirmDisabled && !saving ? (
-                <p className="text-center text-[11px] text-amber-700">
+                <p className="text-center text-[11px] text-amber-700 dark:text-amber-300">
                   GPS is still loading — you can still tap Confirm & save.
                 </p>
               ) : null}

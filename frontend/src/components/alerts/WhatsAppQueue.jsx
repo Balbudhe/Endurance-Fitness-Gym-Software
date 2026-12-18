@@ -25,9 +25,24 @@ export default function WhatsAppQueue({
     });
   };
 
+  const whatsappHref = (item) => {
+    const digits = String(item?.phone || '').replace(/\D/g, '');
+    const phone = digits.length === 10 ? `91${digits}` : digits;
+    const text = String(item?.message || '')
+      .normalize('NFC')
+      .replace(/\uFFFD/g, '')
+      .trim();
+    if (!phone) return item?.whatsappUrl || '';
+    const params = new URLSearchParams();
+    params.set('phone', phone);
+    if (text) params.set('text', text);
+    return `https://api.whatsapp.com/send?${params.toString()}`;
+  };
+
   const openCurrent = () => {
-    if (!current?.whatsappUrl) return;
-    window.open(current.whatsappUrl, '_blank', 'noopener,noreferrer');
+    const href = whatsappHref(current);
+    if (!href) return;
+    window.open(href, '_blank', 'noopener,noreferrer');
     markOpened(current.memberId);
   };
 

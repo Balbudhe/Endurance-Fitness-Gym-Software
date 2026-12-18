@@ -5,7 +5,6 @@ const {
   REMINDER_KINDS,
   expiryKey,
   buildReminderContent,
-  wrapHtml,
 } = require('./membershipReminderMessages');
 
 const kindForOffset = Object.fromEntries(
@@ -80,7 +79,8 @@ const sendMembershipReminder = async ({
         to: member.email,
         subject: content.subject,
         text: content.text,
-        html: wrapHtml(content.text),
+        gymName: gymName || process.env.SMTP_FROM_NAME || 'Gym Management',
+        fromName: gymName || process.env.SMTP_FROM_NAME || 'Gym Management',
       });
       emailSent = !!emailResult?.sent;
       emailTo = member.email;

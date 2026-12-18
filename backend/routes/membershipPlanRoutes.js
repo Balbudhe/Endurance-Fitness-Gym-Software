@@ -11,5 +11,6 @@ router.use(auth, tenant, branchScope);
 router.get('/', controller.listPlans);
 router.post('/', requireRole('OWNER'), controller.createPlan);
 router.put('/:id', requireRole('OWNER'), controller.updatePlan);
+router.delete('/:id', requireRole('OWNER'), controller.deletePlan);
 
 module.exports = router;

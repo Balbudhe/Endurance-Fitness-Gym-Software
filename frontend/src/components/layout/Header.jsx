@@ -6,6 +6,7 @@ import { useToast } from '../../context/ToastContext';
 import { useTrainerShift } from '../../context/TrainerShiftContext';
 import ThemeToggle from '../common/ThemeToggle';
 import OwnerNotificationBell from './OwnerNotificationBell';
+import AuthImage from '../common/AuthImage';
 import { initials } from '../../utils/format';
 import { haptic } from '../../utils/haptics';
 
@@ -127,8 +128,12 @@ export default function Header({ onMenu, mobileApp = false }) {
           ) : null}
 
           <div className="flex items-center gap-1.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-500/15 text-xs font-semibold text-brand-600 dark:text-brand-400">
-              {initials(user?.name)}
+            <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-brand-500/15 text-xs font-semibold text-brand-600 dark:text-brand-400">
+              {user?.profilePhoto ? (
+                <AuthImage src={user.profilePhoto} alt={user?.name || 'Profile'} className="h-full w-full object-cover" />
+              ) : (
+                initials(user?.name)
+              )}
             </div>
             <button
               type="button"

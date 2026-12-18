@@ -34,6 +34,21 @@ exports.updatePlan = asyncHandler(async (req, res) => {
   res.json({ item });
 });
 
+exports.deletePlan = asyncHandler(async (req, res) => {
+  const item = await req.models.MembershipPlan.findById(req.params.id);
+  if (!item) return res.status(404).json({ message: 'Plan not found' });
+
+  const inUse = await req.models.Membership.countDocuments({ membershipPlanId: item._id });
+  if (inUse) {
+    return res.status(409).json({
+      message: `This plan is used by ${inUse} membership${inUse === 1 ? '' : 's'}. Set it to inactive instead of deleting.`,
+    });
+  }
+
+  await item.deleteOne();
+  res.json({ ok: true, id: String(item._id) });
+});
+
 exports.listMemberships = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req);
   const query = { ...req.branchFilter };
