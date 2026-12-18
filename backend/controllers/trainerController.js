@@ -10,46 +10,39 @@ const {
   closeStaleShifts,
   statusForCompletedShift,
 } = require('../services/attendanceService');
-const { toApi, toApiList } = require('../utils/serialize');
 
 const trainerQuery = (req) => {
-  const q = { gymId: req.user.gymId, ...req.branchFilter };
+  const q = { ...req.branchFilter };
   if (req.query.status) q.status = req.query.status;
   if (req.query.search) {
-    const term = String(req.query.search).trim();
-    q.OR = [
-      { name: { contains: term, mode: 'insensitive' } },
-      { email: { contains: term, mode: 'insensitive' } },
-      { phone: { contains: term, mode: 'insensitive' } },
-      { specialization: { contains: term, mode: 'insensitive' } },
-    ];
+    const regex = new RegExp(req.query.search, 'i');
+    q.$or = [{ name: regex }, { email: regex }, { phone: regex }, { specialization: regex }];
   }
   return q;
 };
 
 exports.listTrainers = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req);
-  const where = trainerQuery(req);
+  const query = trainerQuery(req);
   const [items, total] = await Promise.all([
-    req.prisma.trainer.findMany({
-      where,
-      include: { branch: { select: { id: true, name: true, branchCode: true, city: true } } },
-      orderBy: { createdAt: 'desc' },
-      skip,
-      take: limit,
-    }),
-    req.prisma.trainer.count({ where }),
+    req.models.Trainer.find(query)
+      .populate('branchId', 'name branchCode city')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    req.models.Trainer.countDocuments(query),
   ]);
-  res.json(paginated({ items: toApiList(items), total, page, limit }));
+  res.json(paginated({ items, total, page, limit }));
 });
 
 exports.getTrainer = asyncHandler(async (req, res) => {
-  const trainer = await req.prisma.trainer.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId, ...req.branchFilter },
-    include: { branch: { select: { id: true, name: true, branchCode: true, city: true } } },
-  });
+  const trainer = await req.models.Trainer.findOne({
+    _id: req.params.id,
+    ...req.branchFilter,
+  }).populate('branchId', 'name branchCode city');
   if (!trainer) return res.status(404).json({ message: 'Trainer not found' });
-  res.json({ item: toApi(trainer) });
+  res.json({ item: trainer });
 });
 
 exports.createTrainer = asyncHandler(async (req, res) => {
@@ -63,125 +56,93 @@ exports.createTrainer = asyncHandler(async (req, res) => {
     return res.status(400).json({ message: 'Select at least one trainer batch with timing' });
   }
 
-  const gymId = req.user.gymId;
-  const branch = await req.prisma.branch.findFirst({ where: { id: branchId, gymId } });
+  const branch = await req.models.Branch.findById(branchId);
   if (!branch) return res.status(400).json({ message: 'Branch does not belong to this gym' });
 
-  const normalizedEmail = String(email).toLowerCase();
-  const existingUser = await req.prisma.user.findFirst({
-    where: { gymId, email: normalizedEmail },
-  });
+  const existingUser = await req.models.User.findOne({ email: String(email).toLowerCase() });
   if (existingUser) return res.status(409).json({ message: 'A user with this email already exists' });
 
   const hashed = await bcrypt.hash(password, 10);
-
-  const trainer = await req.prisma.$transaction(async (tx) => {
-    const user = await tx.user.create({
-      data: {
-        gymId,
-        name,
-        email: normalizedEmail,
-        password: hashed,
-        role: 'TRAINER',
-        branchId: branch.id,
-        isActive: true,
-      },
-    });
-
-    const created = await tx.trainer.create({
-      data: {
-        gymId,
-        userId: user.id,
-        branchId: branch.id,
-        name,
-        email: normalizedEmail,
-        phone: phone || null,
-        specialization: specialization || null,
-        experience: experience || null,
-        joiningDate: joiningDate ? new Date(joiningDate) : new Date(),
-        status: 'active',
-        batches,
-        profilePhoto: req.file ? toPublicPath('trainers', req.file.filename) : null,
-      },
-    });
-
-    await tx.user.update({
-      where: { id: user.id },
-      data: { trainerId: created.id },
-    });
-
-    return created;
+  const user = await req.models.User.create({
+    name,
+    email: String(email).toLowerCase(),
+    password: hashed,
+    role: 'TRAINER',
+    branchId: branch._id,
+    isActive: true,
   });
 
-  await req.prisma.auditLog.create({
-    data: {
-      gymId,
-      actorUserId: req.user.userId,
-      actorRole: req.user.role,
-      branchId: branch.id,
-      action: 'TRAINER_CREATE',
-      entity: 'Trainer',
-      entityId: trainer.id,
-    },
+  const trainer = await req.models.Trainer.create({
+    userId: user._id,
+    branchId: branch._id,
+    name,
+    email: String(email).toLowerCase(),
+    phone,
+    specialization,
+    experience,
+    joiningDate: joiningDate || new Date(),
+    status: 'active',
+    batches,
+    profilePhoto: req.file ? toPublicPath('trainers', req.file.filename) : null,
   });
 
-  res.status(201).json({ item: toApi(trainer) });
+  user.trainerId = trainer._id;
+  await user.save();
+
+  await req.models.AuditLog.create({
+    actorUserId: req.user.userId,
+    actorRole: req.user.role,
+    branchId: branch._id,
+    action: 'TRAINER_CREATE',
+    entity: 'Trainer',
+    entityId: trainer._id,
+  });
+
+  res.status(201).json({ item: trainer });
 });
 
 exports.updateTrainer = asyncHandler(async (req, res) => {
-  const trainer = await req.prisma.trainer.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId },
-  });
+  const trainer = await req.models.Trainer.findById(req.params.id);
   if (!trainer) return res.status(404).json({ message: 'Trainer not found' });
 
-  const data = {};
   if (req.body.branchId && String(req.body.branchId) !== String(trainer.branchId)) {
-    const branch = await req.prisma.branch.findFirst({
-      where: { id: req.body.branchId, gymId: req.user.gymId },
-    });
+    const branch = await req.models.Branch.findById(req.body.branchId);
     if (!branch) return res.status(400).json({ message: 'Branch does not belong to this gym' });
-    data.branchId = branch.id;
-    await req.prisma.user.update({
-      where: { id: trainer.userId },
-      data: { branchId: branch.id },
-    });
+    trainer.branchId = branch._id;
+    await req.models.User.findByIdAndUpdate(trainer.userId, { branchId: branch._id });
   }
 
   ['name', 'phone', 'specialization', 'experience', 'joiningDate', 'status'].forEach((field) => {
-    if (req.body[field] !== undefined) {
-      data[field] = field === 'joiningDate' ? new Date(req.body[field]) : req.body[field];
-    }
+    if (req.body[field] !== undefined) trainer[field] = req.body[field];
   });
   if (req.body.batches !== undefined) {
     const batches = normalizeBatches(req.body.batches);
     if (!batches.length) {
       return res.status(400).json({ message: 'Select at least one trainer batch with timing' });
     }
-    data.batches = batches;
+    trainer.batches = batches;
   }
-  if (req.file) data.profilePhoto = toPublicPath('trainers', req.file.filename);
+  if (req.file) trainer.profilePhoto = toPublicPath('trainers', req.file.filename);
 
-  const updated = await req.prisma.trainer.update({
-    where: { id: trainer.id },
-    data,
-  });
+  await trainer.save();
 
   if (req.body.name || req.body.status === 'inactive' || req.body.status === 'active') {
-    const userData = {};
-    if (req.body.name) userData.name = req.body.name;
-    if (req.body.status === 'inactive') userData.isActive = false;
-    if (req.body.status === 'active') userData.isActive = true;
-    if (Object.keys(userData).length) {
-      await req.prisma.user.update({ where: { id: trainer.userId }, data: userData });
+    const user = await req.models.User.findById(trainer.userId);
+    if (user) {
+      if (req.body.name) user.name = req.body.name;
+      if (req.body.status === 'inactive') user.isActive = false;
+      if (req.body.status === 'active') user.isActive = true;
+      await user.save();
     }
   }
 
-  res.json({ item: toApi(updated) });
+  res.json({ item: trainer });
 });
 
 exports.removeTrainer = asyncHandler(async (req, res) => {
-  const trainer = await req.prisma.trainer.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId, ...req.branchFilter },
+  const trainer = await req.models.Trainer.findOne({
+    _id: req.params.id,
+    ...req.branchFilter,
   });
   if (!trainer) return res.status(404).json({ message: 'Trainer not found' });
   if (trainer.status === 'inactive') {
@@ -189,91 +150,64 @@ exports.removeTrainer = asyncHandler(async (req, res) => {
   }
 
   const today = attendanceDateKey();
-  const openShift = await req.prisma.trainerAttendance.findFirst({
-    where: {
-      gymId: req.user.gymId,
-      trainerId: trainer.id,
-      date: today,
-      checkInTime: { not: null },
-      checkOutTime: null,
-    },
+  const openShift = await req.models.TrainerAttendance.findOne({
+    trainerId: trainer._id,
+    date: today,
+    checkInTime: { $ne: null },
+    checkOutTime: null,
   });
   if (openShift) {
-    const checkOutTime = new Date();
-    const result = statusForCompletedShift(
-      { ...openShift, checkOutTime },
-      trainer.batches || []
-    );
-    await req.prisma.trainerAttendance.update({
-      where: { id: openShift.id },
-      data: {
-        checkOutTime,
-        workedMinutes: result.workedMinutes,
-        requiredMinutes: result.requiredMinutes,
-        status: result.status,
-        absentReason: result.absentReason,
-      },
-    });
+    openShift.checkOutTime = new Date();
+    const result = statusForCompletedShift(openShift, trainer.batches);
+    openShift.workedMinutes = result.workedMinutes;
+    openShift.requiredMinutes = result.requiredMinutes;
+    openShift.status = result.status;
+    openShift.absentReason = result.absentReason;
+    await openShift.save();
   }
 
-  const updated = await req.prisma.trainer.update({
-    where: { id: trainer.id },
-    data: { status: 'inactive' },
-  });
-  await req.prisma.user.update({
-    where: { id: trainer.userId },
-    data: { isActive: false },
-  });
-  await req.prisma.member.updateMany({
-    where: { gymId: req.user.gymId, assignedTrainerId: trainer.id },
-    data: { assignedTrainerId: null },
+  trainer.status = 'inactive';
+  await trainer.save();
+  await req.models.User.findByIdAndUpdate(trainer.userId, { isActive: false });
+  await req.models.Member.updateMany(
+    { assignedTrainerId: trainer._id },
+    { $set: { assignedTrainerId: null } }
+  );
+
+  await req.models.AuditLog.create({
+    actorUserId: req.user.userId,
+    actorRole: req.user.role,
+    branchId: trainer.branchId,
+    action: 'TRAINER_REMOVE',
+    entity: 'Trainer',
+    entityId: trainer._id,
   });
 
-  await req.prisma.auditLog.create({
-    data: {
-      gymId: req.user.gymId,
-      actorUserId: req.user.userId,
-      actorRole: req.user.role,
-      branchId: trainer.branchId,
-      action: 'TRAINER_REMOVE',
-      entity: 'Trainer',
-      entityId: trainer.id,
-    },
-  });
-
-  res.json({ item: toApi(updated), message: 'Trainer removed' });
+  res.json({ item: trainer, message: 'Trainer removed' });
 });
 
 exports.trainerStats = asyncHandler(async (req, res) => {
-  const trainer = await req.prisma.trainer.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId, ...req.branchFilter },
-    include: { branch: { select: { id: true, name: true, branchCode: true } } },
-  });
+  const trainer = await req.models.Trainer.findOne({
+    _id: req.params.id,
+    ...req.branchFilter,
+  }).populate('branchId', 'name branchCode');
   if (!trainer) return res.status(404).json({ message: 'Trainer not found' });
 
-  const trainerId = trainer.id;
-  const gymId = req.user.gymId;
-  await closeStaleShifts(req.prisma, { gymId, trainerId });
+  const trainerId = trainer._id;
+  await closeStaleShifts(req.models, { trainerId });
   const today = startOfDay();
   const monthAgo = addDays(today, -29);
 
   const [admissions, assigned, active, expiring, expired, attendanceDocs] = await Promise.all([
-    req.prisma.member.count({ where: { gymId, createdByTrainerId: trainerId } }),
-    req.prisma.member.count({
-      where: { gymId, assignedTrainerId: trainerId, status: { not: 'inactive' } },
-    }),
-    req.prisma.member.count({
-      where: { gymId, assignedTrainerId: trainerId, ...expiryFilter('active') },
-    }),
-    req.prisma.member.count({
-      where: { gymId, assignedTrainerId: trainerId, ...expiryFilter('expiring', 7) },
-    }),
-    req.prisma.member.count({
-      where: { gymId, assignedTrainerId: trainerId, ...expiryFilter('expired') },
-    }),
-    req.prisma.trainerAttendance.findMany({
-      where: { gymId, trainerId, date: { gte: monthAgo, lte: today } },
-    }),
+    req.models.Member.countDocuments({ createdByTrainerId: trainerId }),
+    req.models.Member.countDocuments({ assignedTrainerId: trainerId, status: { $ne: 'inactive' } }),
+    req.models.Member.countDocuments({ assignedTrainerId: trainerId, ...expiryFilter('active') }),
+    req.models.Member.countDocuments({ assignedTrainerId: trainerId, ...expiryFilter('expiring', 7) }),
+    req.models.Member.countDocuments({ assignedTrainerId: trainerId, ...expiryFilter('expired') }),
+    req.models.TrainerAttendance.find({
+      trainerId,
+      date: { $gte: monthAgo, $lte: today },
+    }).lean(),
   ]);
 
   const present = attendanceDocs.filter((a) => a.status === 'present' || a.status === 'late').length;
@@ -283,36 +217,29 @@ exports.trainerStats = asyncHandler(async (req, res) => {
   }
   const attendancePercent = workingDays ? Math.round((present / workingDays) * 100) : 0;
 
-  const admissionHistory = await req.prisma.member.findMany({
-    where: { gymId, createdByTrainerId: trainerId },
-    orderBy: { createdAt: 'desc' },
-    take: 20,
-    include: {
-      branch: { select: { id: true, name: true } },
-      assignedTrainer: { select: { id: true, name: true } },
-      membership: true,
-    },
-  });
+  const admissionHistory = await req.models.Member.find({ createdByTrainerId: trainerId })
+    .sort({ createdAt: -1 })
+    .limit(20)
+    .populate('branchId', 'name')
+    .populate('assignedTrainerId', 'name')
+    .populate('membershipId')
+    .lean();
 
   const attendanceHistory = (
-    await req.prisma.trainerAttendance.findMany({
-      where: { gymId, trainerId },
-      orderBy: { date: 'desc' },
-      take: 30,
-      include: { branch: { select: { id: true, name: true } } },
-    })
-  ).map((row) => {
-    const item = toApi(row);
-    return {
-      ...item,
-      workingHours: workingHours(row.checkInTime, row.checkOutTime),
-      requiredLabel: row.requiredMinutes != null ? formatMinutes(row.requiredMinutes) : null,
-      workedLabel: row.workedMinutes != null ? formatMinutes(row.workedMinutes) : null,
-    };
-  });
+    await req.models.TrainerAttendance.find({ trainerId })
+      .sort({ date: -1 })
+      .limit(30)
+      .populate('branchId', 'name')
+      .lean()
+  ).map((row) => ({
+    ...row,
+    workingHours: workingHours(row.checkInTime, row.checkOutTime),
+    requiredLabel: row.requiredMinutes != null ? formatMinutes(row.requiredMinutes) : null,
+    workedLabel: row.workedMinutes != null ? formatMinutes(row.workedMinutes) : null,
+  }));
 
   res.json({
-    item: toApi(trainer),
+    item: trainer,
     stats: {
       admissions,
       assignedMembers: assigned,
@@ -321,29 +248,25 @@ exports.trainerStats = asyncHandler(async (req, res) => {
       expiredMembers: expired,
       attendancePercent,
     },
-    admissionHistory: toApiList(admissionHistory),
+    admissionHistory,
     attendanceHistory,
   });
 });
 
 exports.performance = asyncHandler(async (req, res) => {
-  const trainers = await req.prisma.trainer.findMany({
-    where: { gymId: req.user.gymId, ...req.branchFilter, status: 'active' },
-    include: { branch: { select: { id: true, name: true } } },
-  });
+  const trainers = await req.models.Trainer.find({ ...req.branchFilter, status: 'active' })
+    .populate('branchId', 'name')
+    .lean();
 
   const items = await Promise.all(
     trainers.map(async (trainer) => {
-      const trainerId = trainer.id;
-      const gymId = req.user.gymId;
+      const trainerId = trainer._id;
       const [admissions, assigned, active] = await Promise.all([
-        req.prisma.member.count({ where: { gymId, createdByTrainerId: trainerId } }),
-        req.prisma.member.count({ where: { gymId, assignedTrainerId: trainerId } }),
-        req.prisma.member.count({
-          where: { gymId, assignedTrainerId: trainerId, ...expiryFilter('active') },
-        }),
+        req.models.Member.countDocuments({ createdByTrainerId: trainerId }),
+        req.models.Member.countDocuments({ assignedTrainerId: trainerId }),
+        req.models.Member.countDocuments({ assignedTrainerId: trainerId, ...expiryFilter('active') }),
       ]);
-      return { ...toApi(trainer), stats: { admissions, assigned, active } };
+      return { ...trainer, stats: { admissions, assigned, active } };
     })
   );
 

@@ -1,47 +1,37 @@
-const { getPrisma } = require('../config/prisma');
-const { startOfIstDay, addDays } = require('../utils/dates');
+const Gym = require('../models/platform/Gym');
+const { getGymConnection } = require('../config/databaseManager');
+const { registerGymModels } = require('../models/gym');
+const { startOfDay, addDays } = require('../utils/dates');
 const { daysUntilExpiry } = require('../services/membershipService');
-const { REMINDER_KINDS } = require('../services/membershipReminderMessages');
-const { isSmtpConfigured } = require('../services/emailService');
-const { isTextbeeConfigured } = require('../services/textbeeService');
+const {
+  REMINDER_KINDS,
+} = require('../services/membershipReminderMessages');
 const { sendMembershipReminder } = require('../services/membershipReminderService');
+const { runWithGym } = require('../utils/gymContext');
 
 const kindForOffset = Object.fromEntries(
   Object.entries(REMINDER_KINDS).map(([kind, offset]) => [String(offset), kind])
 );
 
 const processGym = async (gym) => {
-  const prisma = getPrisma();
-  const today = startOfIstDay();
-  // Cover before_3 … after_2 window (offsets +3 to -2).
-  const from = startOfIstDay(addDays(today, -2));
-  const to = startOfIstDay(addDays(today, 3));
+  const connection = await getGymConnection(gym._id);
+  const models = registerGymModels(connection);
+  const today = startOfDay();
+  const from = startOfDay(addDays(today, -2));
+  const to = startOfDay(addDays(today, 3));
 
-  const members = await prisma.member.findMany({
-    where: {
-      gymId: gym.id,
-      status: { not: 'inactive' },
-      expiryDate: { gte: from, lte: to },
-    },
+  const members = await models.Member.find({
+    status: { $ne: 'inactive' },
+    expiryDate: { $gte: from, $lte: to },
   });
 
   let sent = 0;
-  let skipped = 0;
-  let failed = 0;
-  let notDue = 0;
-
   for (const member of members) {
     if (member.status === 'inactive') continue;
     const offset = daysUntilExpiry(member.expiryDate);
     const kind = kindForOffset[String(offset)];
-    if (!kind) {
-      notDue += 1;
-      continue;
-    }
-    if (!member.email && !member.phone) {
-      skipped += 1;
-      continue;
-    }
+    if (!kind) continue;
+    if (!member.email && !member.phone) continue;
 
     try {
       const result = await sendMembershipReminder({
@@ -49,57 +39,32 @@ const processGym = async (gym) => {
         gymName: gym.name,
         force: false,
         source: 'auto',
-        prisma,
       });
-      if (result.skipped) {
-        skipped += 1;
-        continue;
-      }
+      if (result.skipped) continue;
       sent += 1;
       console.log(
-        `Auto reminder ${result.kind} → ${member.name} (${gym.slug}) email=${result.emailSent} sms=${result.smsSent}`
+        `Membership reminder ${result.kind} sent to ${member.name} (${gym.slug}) email=${result.emailSent} sms=${result.smsSent}`
       );
     } catch (error) {
-      failed += 1;
-      console.error(`Auto reminder failed for ${member.name} (${gym.slug}):`, error.message);
+      console.error(`Membership reminder failed for ${member.name} (${gym.slug}):`, error.message);
     }
   }
-
-  return { sent, skipped, failed, notDue, candidates: members.length };
+  return sent;
 };
 
 const runMembershipReminders = async () => {
-  if (!isSmtpConfigured() && !isTextbeeConfigured()) {
-    console.warn(
-      'Membership reminders skipped: configure SMTP_* and/or TEXTBEE_API_KEY in backend/.env'
-    );
-    return 0;
-  }
-
-  const prisma = getPrisma();
-  const gyms = await prisma.gym.findMany({ where: { status: 'active' } });
-  let totalSent = 0;
-  let totalFailed = 0;
-  let totalCandidates = 0;
-
+  const GymModel = Gym();
+  const gyms = await GymModel.find({ status: 'active' });
+  let total = 0;
   for (const gym of gyms) {
     try {
-      const result = await processGym(gym);
-      totalSent += result.sent;
-      totalFailed += result.failed;
-      totalCandidates += result.candidates;
-      console.log(
-        `Reminders ${gym.slug}: candidates=${result.candidates} sent=${result.sent} skipped=${result.skipped} failed=${result.failed}`
-      );
+      total += await runWithGym(gym._id, () => processGym(gym));
     } catch (error) {
       console.error(`Membership reminders failed for ${gym.slug}:`, error.message);
     }
   }
-
-  console.log(
-    `Membership reminders finished. candidates=${totalCandidates} sent=${totalSent} failed=${totalFailed}`
-  );
-  return totalSent;
+  console.log(`Membership reminders finished. Notices stored: ${total}`);
+  return total;
 };
 
 const istNow = () => {
@@ -133,12 +98,9 @@ const startMembershipReminderJob = () => {
     }
   };
 
-  // Startup catch-up, then check every 15 minutes after REMINDER_HOUR_IST.
   setTimeout(() => maybeRun(true), 8000);
   setInterval(() => maybeRun(false), 15 * 60 * 1000);
-  console.log(
-    `Membership reminder job scheduled (daily from ${runHour}:00 IST, plus a startup run). Offsets: 3/2/1 days before, expiry day, 1–2 days after.`
-  );
+  console.log(`Membership reminder job scheduled (daily from ${runHour}:00 IST, plus a startup run)`);
 };
 
 module.exports = { runMembershipReminders, startMembershipReminderJob };

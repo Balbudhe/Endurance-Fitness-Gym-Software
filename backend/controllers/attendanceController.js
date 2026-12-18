@@ -1,6 +1,6 @@
 const asyncHandler = require('../utils/asyncHandler');
 const { parsePagination, paginated } = require('../utils/pagination');
-const { startOfDay, workingHours, workingHoursDecimal, formatTime } = require('../utils/dates');
+const { startOfDay, endOfDay, workingHours, workingHoursDecimal, formatTime } = require('../utils/dates');
 const {
   attendanceStatusForCheckIn,
   attendanceDateKey,
@@ -19,7 +19,7 @@ const {
   requireAttendanceLocation,
   parseAttendanceLocation,
   withAddress,
-  isOutsideCheckInArea,
+  isOutsideGeofence,
   distanceMeters,
   GEOFENCE_METERS,
 } = require('../utils/geoLocation');
@@ -28,21 +28,53 @@ const {
   notifyTrainerLoggedOutDuringShift,
   safeNotify,
 } = require('../services/trainerAlertService');
-const { toApi } = require('../utils/serialize');
+
+const branchGeofenceAnchor = (branch) => {
+  if (branch?.location?.lat != null && branch?.location?.lng != null) {
+    return {
+      location: branch.location,
+      geofenceMeters: Number(branch.geofenceMeters) > 0 ? Number(branch.geofenceMeters) : GEOFENCE_METERS,
+      source: 'branch',
+    };
+  }
+  return null;
+};
+
+const assertInsideBranch = ({ branch, currentLocation, actionLabel }) => {
+  const geofence = branchGeofenceAnchor(branch);
+  if (!geofence) {
+    const error = new Error(
+      `Branch GPS is not set. Ask the owner to save this branch location before you can ${actionLabel.toLowerCase()}.`
+    );
+    error.statusCode = 400;
+    throw error;
+  }
+  const { outside, distance, radius } = isOutsideGeofence(
+    geofence.location,
+    currentLocation,
+    geofence.geofenceMeters
+  );
+  if (outside) {
+    const error = new Error(
+      `You are outside the branch area (${Math.round(distance)} m away). Stay within ${Math.round(radius)} m of ${branch.name} to ${actionLabel.toLowerCase()}.`
+    );
+    error.statusCode = 400;
+    error.payload = { distanceMeters: distance, geofenceMeters: radius };
+    throw error;
+  }
+  return { geofence, distance, radius };
+};
 
 const findOpenShift = (req, trainerId = req.user.trainerId) =>
-  req.prisma.trainerAttendance.findFirst({
-    where: {
-      gymId: req.user.gymId,
-      trainerId,
-      date: attendanceDateKey(),
-      checkInTime: { not: null },
-      checkOutTime: null,
-    },
+  req.models.TrainerAttendance.findOne({
+    trainerId,
+    date: attendanceDateKey(),
+    checkInTime: { $ne: null },
+    checkOutTime: null,
   });
 
 const decorate = (doc) => {
-  const item = toApi(doc);
+  const item = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
   item.workingHours = workingHours(item.checkInTime, item.checkOutTime);
   item.checkInLabel = formatTime(item.checkInTime);
   item.checkOutLabel = formatTime(item.checkOutTime);
@@ -52,59 +84,52 @@ const decorate = (doc) => {
 };
 
 exports.listAttendance = asyncHandler(async (req, res) => {
-  const gymId = req.user.gymId;
-  await closeStaleShifts(req.prisma, { gymId, ...req.branchFilter });
+  await closeStaleShifts(req.models, req.branchFilter);
   const { page, limit, skip } = parsePagination(req);
-  const where = { gymId, ...req.branchFilter };
-  if (req.query.trainerId) where.trainerId = req.query.trainerId;
-  if (req.query.status) where.status = req.query.status;
+  const query = { ...req.branchFilter };
+  if (req.query.trainerId) query.trainerId = req.query.trainerId;
+  if (req.query.status) query.status = req.query.status;
   if (req.query.date) {
-    where.date = attendanceDateKey(new Date(req.query.date));
+    const day = new Date(req.query.date);
+    query.date = attendanceDateKey(day);
   } else if (req.query.from || req.query.to) {
-    where.date = {};
-    if (req.query.from) where.date.gte = startOfDay(new Date(req.query.from));
-    if (req.query.to) where.date.lte = startOfDay(new Date(req.query.to));
+    query.date = {};
+    if (req.query.from) query.date.$gte = startOfDay(new Date(req.query.from));
+    if (req.query.to) query.date.$lte = startOfDay(new Date(req.query.to));
   }
 
   const includeAbsent = req.query.includeAbsent === 'true';
   const date = req.query.date ? attendanceDateKey(new Date(req.query.date)) : attendanceDateKey();
 
   if (includeAbsent) {
-    const trainers = await req.prisma.trainer.findMany({
-      where: {
-        gymId,
-        ...req.branchFilter,
-        status: 'active',
-        ...(req.query.trainerId ? { id: req.query.trainerId } : {}),
-      },
-      include: { branch: { select: { id: true, name: true } } },
-    });
+    const trainers = await req.models.Trainer.find({
+      ...req.branchFilter,
+      status: 'active',
+      ...(req.query.trainerId ? { _id: req.query.trainerId } : {}),
+    })
+      .populate('branchId', 'name')
+      .lean();
 
-    const records = await req.prisma.trainerAttendance.findMany({
-      where: {
-        gymId,
-        ...req.branchFilter,
-        date,
-        ...(req.query.trainerId ? { trainerId: req.query.trainerId } : {}),
-      },
-    });
+    const records = await req.models.TrainerAttendance.find({
+      ...req.branchFilter,
+      date,
+      ...(req.query.trainerId ? { trainerId: req.query.trainerId } : {}),
+    }).lean();
 
     const byTrainer = new Map(records.map((r) => [String(r.trainerId), r]));
     let items = trainers.map((trainer) => {
-      const record = byTrainer.get(String(trainer.id));
-      const trainerApi = toApi({ ...trainer, branch: trainer.branch });
+      const record = byTrainer.get(String(trainer._id));
       if (record) {
         return decorate({
           ...record,
-          trainer,
-          branch: trainer.branch,
+          trainerId: trainer,
+          branchId: trainer.branchId,
         });
       }
       return {
-        _id: `absent-${trainer.id}`,
-        id: `absent-${trainer.id}`,
-        trainerId: trainerApi,
-        branchId: trainerApi.branchId,
+        _id: `absent-${trainer._id}`,
+        trainerId: trainer,
+        branchId: trainer.branchId,
         date,
         checkInTime: null,
         checkOutTime: null,
@@ -130,17 +155,13 @@ exports.listAttendance = asyncHandler(async (req, res) => {
   }
 
   const [rows, total] = await Promise.all([
-    req.prisma.trainerAttendance.findMany({
-      where,
-      include: {
-        trainer: { select: { id: true, name: true, phone: true, specialization: true } },
-        branch: { select: { id: true, name: true, branchCode: true } },
-      },
-      orderBy: [{ date: 'desc' }, { checkInTime: 'asc' }],
-      skip,
-      take: limit,
-    }),
-    req.prisma.trainerAttendance.count({ where }),
+    req.models.TrainerAttendance.find(query)
+      .populate('trainerId', 'name phone specialization')
+      .populate('branchId', 'name branchCode')
+      .sort({ date: -1, checkInTime: 1 })
+      .skip(skip)
+      .limit(limit),
+    req.models.TrainerAttendance.countDocuments(query),
   ]);
 
   res.json(paginated({ items: rows.map(decorate), total, page, limit }));
@@ -149,23 +170,25 @@ exports.listAttendance = asyncHandler(async (req, res) => {
 exports.today = asyncHandler(async (req, res) => {
   const trainerId = req.user.role === 'TRAINER' ? req.user.trainerId : req.query.trainerId;
   if (!trainerId) return res.status(400).json({ message: 'Trainer not specified' });
-  const gymId = req.user.gymId;
-  await closeStaleShifts(req.prisma, { gymId, trainerId });
+  await closeStaleShifts(req.models, { trainerId });
   const [item, trainer] = await Promise.all([
-    req.prisma.trainerAttendance.findFirst({
-      where: {
-        gymId,
-        trainerId,
-        date: attendanceDateKey(),
-        ...req.branchFilter,
-      },
-      include: {
-        branch: { select: { id: true, name: true } },
-        trainer: { select: { id: true, name: true } },
-      },
-    }),
-    req.prisma.trainer.findFirst({ where: { id: trainerId, gymId } }),
+    req.models.TrainerAttendance.findOne({
+      trainerId,
+      date: attendanceDateKey(),
+      ...req.branchFilter,
+    })
+      .populate('branchId', 'name location geofenceMeters')
+      .populate('trainerId', 'name'),
+    req.models.Trainer.findById(trainerId).lean(),
   ]);
+  const branchId = item?.branchId?._id || item?.branchId || trainer?.branchId || req.user.branchId;
+  const branch =
+    item?.branchId && typeof item.branchId === 'object' && item.branchId.location !== undefined
+      ? item.branchId
+      : branchId
+        ? await req.models.Branch.findById(branchId).select('name location geofenceMeters').lean()
+        : null;
+  const geofence = branchGeofenceAnchor(branch);
   const decorated = item ? decorate(item) : null;
   const onShift = !!(decorated?.checkInTime && !decorated?.checkOutTime);
   res.json({
@@ -173,7 +196,9 @@ exports.today = asyncHandler(async (req, res) => {
     batches: trainer?.batches || [],
     attendanceWindow: attendanceWindow(trainer?.batches || [], decorated),
     onShift,
-    geofenceMeters: GEOFENCE_METERS,
+    geofenceMeters: geofence?.geofenceMeters || GEOFENCE_METERS,
+    branchHasLocation: Boolean(geofence),
+    branchLocation: geofence?.location || null,
     trainerCreatedAt: trainer?.createdAt || null,
     trainerJoiningDate: trainer?.joiningDate || null,
   });
@@ -183,17 +208,15 @@ exports.checkIn = asyncHandler(async (req, res) => {
   if (req.user.role !== 'TRAINER') {
     return res.status(403).json({ message: 'Only trainers can check in' });
   }
-  const gymId = req.user.gymId;
-  const trainer = await req.prisma.trainer.findFirst({
-    where: { id: req.user.trainerId, gymId },
-  });
+  const trainer = await req.models.Trainer.findById(req.user.trainerId);
   if (!trainer) return res.status(404).json({ message: 'Trainer not found' });
   const now = new Date();
-  const activeBatch = assertWithinAssignedHours(trainer.batches || [], now, 'Check-in');
+  const activeBatch = assertWithinAssignedHours(trainer.batches, now, 'Check-in');
 
   const date = attendanceDateKey();
-  const existing = await req.prisma.trainerAttendance.findFirst({
-    where: { gymId, trainerId: req.user.trainerId, date },
+  const existing = await req.models.TrainerAttendance.findOne({
+    trainerId: req.user.trainerId,
+    date,
   });
   if (existing?.checkInTime) {
     return res.status(400).json({ message: 'Already checked in today' });
@@ -203,6 +226,18 @@ exports.checkIn = asyncHandler(async (req, res) => {
   const status = 'in_progress';
   const lateCheckIn = attendanceStatusForCheckIn(now, activeBatch) === 'late';
   const checkInLocation = await requireAttendanceLocation(req.body);
+
+  const branch = await req.models.Branch.findById(req.user.branchId || trainer.branchId)
+    .select('name location geofenceMeters')
+    .lean();
+  try {
+    assertInsideBranch({ branch, currentLocation: checkInLocation, actionLabel: 'Check in' });
+  } catch (error) {
+    return res.status(error.statusCode || 400).json({
+      message: error.message,
+      ...(error.payload || {}),
+    });
+  }
 
   const tracking = {
     lastKnownLocation: checkInLocation,
@@ -220,31 +255,26 @@ exports.checkIn = asyncHandler(async (req, res) => {
   };
 
   const item = existing
-    ? await req.prisma.trainerAttendance.update({
-        where: { id: existing.id },
-        data: {
-          checkInTime: now,
-          checkInPhoto: photo,
-          checkInLocation,
-          status,
-          branchId: req.user.branchId,
-          ...tracking,
-        },
+    ? Object.assign(existing, {
+        checkInTime: now,
+        checkInPhoto: photo,
+        checkInLocation,
+        status,
+        branchId: req.user.branchId,
+        ...tracking,
       })
-    : await req.prisma.trainerAttendance.create({
-        data: {
-          gymId,
-          branchId: req.user.branchId,
-          trainerId: req.user.trainerId,
-          date,
-          checkInTime: now,
-          checkInPhoto: photo,
-          checkInLocation,
-          status,
-          ...tracking,
-        },
+    : await req.models.TrainerAttendance.create({
+        branchId: req.user.branchId,
+        trainerId: req.user.trainerId,
+        date,
+        checkInTime: now,
+        checkInPhoto: photo,
+        checkInLocation,
+        status,
+        ...tracking,
       });
 
+  if (existing) await item.save();
   res.status(201).json({ item: decorate(item) });
 });
 
@@ -252,9 +282,9 @@ exports.checkOut = asyncHandler(async (req, res) => {
   if (req.user.role !== 'TRAINER') {
     return res.status(403).json({ message: 'Only trainers can check out' });
   }
-  const gymId = req.user.gymId;
-  const item = await req.prisma.trainerAttendance.findFirst({
-    where: { gymId, trainerId: req.user.trainerId, date: attendanceDateKey() },
+  const item = await req.models.TrainerAttendance.findOne({
+    trainerId: req.user.trainerId,
+    date: attendanceDateKey(),
   });
   if (!item?.checkInTime) {
     return res.status(400).json({ message: 'Check in first' });
@@ -262,34 +292,35 @@ exports.checkOut = asyncHandler(async (req, res) => {
   if (item.checkOutTime) {
     return res.status(400).json({ message: 'Already checked out today' });
   }
-  const trainer = await req.prisma.trainer.findFirst({
-    where: { id: req.user.trainerId, gymId },
-  });
+  const trainer = await req.models.Trainer.findById(req.user.trainerId);
   if (!trainer) return res.status(404).json({ message: 'Trainer not found' });
 
-  const checkOutTime = new Date();
   const checkOutLocation = await requireAttendanceLocation(req.body);
-  const result = statusForCompletedShift(
-    { ...item, checkOutTime },
-    trainer.batches || []
-  );
+  const branch = await req.models.Branch.findById(item.branchId || req.user.branchId || trainer.branchId)
+    .select('name location geofenceMeters')
+    .lean();
+  try {
+    assertInsideBranch({ branch, currentLocation: checkOutLocation, actionLabel: 'Check out' });
+  } catch (error) {
+    return res.status(error.statusCode || 400).json({
+      message: error.message,
+      ...(error.payload || {}),
+    });
+  }
 
-  const updated = await req.prisma.trainerAttendance.update({
-    where: { id: item.id },
-    data: {
-      checkOutTime,
-      checkOutPhoto: req.file ? toPublicPath('attendance', req.file.filename) : null,
-      checkOutLocation,
-      lastKnownLocation: checkOutLocation,
-      lastLocationAt: checkOutTime,
-      outsideGym: false,
-      workedMinutes: result.workedMinutes,
-      requiredMinutes: result.requiredMinutes,
-      status: result.status,
-      absentReason: result.absentReason,
-    },
-  });
-  res.json({ item: decorate(updated) });
+  item.checkOutTime = new Date();
+  item.checkOutPhoto = req.file ? toPublicPath('attendance', req.file.filename) : null;
+  item.checkOutLocation = checkOutLocation;
+  item.lastKnownLocation = checkOutLocation;
+  item.lastLocationAt = item.checkOutTime;
+  item.outsideGym = false;
+  const result = statusForCompletedShift(item, trainer.batches);
+  item.workedMinutes = result.workedMinutes;
+  item.requiredMinutes = result.requiredMinutes;
+  item.status = result.status;
+  item.absentReason = result.absentReason;
+  await item.save();
+  res.json({ item: decorate(item) });
 });
 
 exports.locationPing = asyncHandler(async (req, res) => {
@@ -310,53 +341,52 @@ exports.locationPing = asyncHandler(async (req, res) => {
   const moved = distanceMeters(item.lastKnownLocation, parsed);
   const needsAddress =
     !item.lastKnownLocation?.address || (moved != null && moved > 25);
-  const current = needsAddress
-    ? await withAddress(parsed)
-    : { ...parsed, address: item.lastKnownLocation?.address || '' };
+  const current = needsAddress ? await withAddress(parsed) : { ...parsed, address: item.lastKnownLocation?.address || '' };
+  item.lastKnownLocation = current;
+  item.lastLocationAt = now;
 
-  const { outside, distance, radius } = isOutsideCheckInArea(item.checkInLocation, current);
+  const branch = await req.models.Branch.findById(item.branchId || req.user.branchId)
+    .select('name location geofenceMeters')
+    .lean();
+  const geofence = branchGeofenceAnchor(branch);
+  const anchor = geofence?.location || item.checkInLocation;
+  const fenceMeters = geofence?.geofenceMeters || GEOFENCE_METERS;
+  const { outside, distance, radius } = isOutsideGeofence(anchor, current, fenceMeters);
   const wasOutside = !!item.outsideGym;
+  item.outsideGym = outside;
 
   let alertSent = false;
-  let outsideAlertSentAt = item.outsideAlertSentAt;
-  if (outside && item.checkInLocation) {
+  if (outside && anchor) {
     const cooldownMs = 20 * 60 * 1000;
     const lastAlert = item.outsideAlertSentAt ? new Date(item.outsideAlertSentAt).getTime() : 0;
     const shouldAlert = !wasOutside || Date.now() - lastAlert > cooldownMs;
     if (shouldAlert) {
-      const trainer = await req.prisma.trainer.findFirst({
-        where: { id: req.user.trainerId, gymId: req.user.gymId },
-      });
+      item.lastKnownLocation = current;
+      const trainer = await req.models.Trainer.findById(req.user.trainerId).lean();
       await safeNotify(() =>
         notifyTrainerLeftGym({
           gym: req.gym,
+          models: req.models,
           trainer,
-          attendance: { ...item, lastKnownLocation: current },
+          attendance: item,
+          branch,
           currentLocation: current,
           distance,
+          geofenceMeters: fenceMeters,
         })
       );
-      outsideAlertSentAt = now;
+      item.outsideAlertSentAt = now;
       alertSent = true;
     }
   }
 
-  const updated = await req.prisma.trainerAttendance.update({
-    where: { id: item.id },
-    data: {
-      lastKnownLocation: current,
-      lastLocationAt: now,
-      outsideGym: outside,
-      outsideAlertSentAt,
-    },
-  });
-
+  await item.save();
   res.json({
-    item: decorate(updated),
+    item: decorate(item),
     onShift: true,
-    outsideGym: updated.outsideGym,
+    outsideGym: item.outsideGym,
     distanceMeters: distance,
-    geofenceMeters: radius || GEOFENCE_METERS,
+    geofenceMeters: radius || fenceMeters,
     alertSent,
   });
 });
@@ -369,21 +399,18 @@ exports.unexpectedLogout = asyncHandler(async (req, res) => {
   if (!item) return res.json({ ok: true, notified: false });
   if (item.logoutAlertSentAt) return res.json({ ok: true, notified: false });
 
-  const trainer = await req.prisma.trainer.findFirst({
-    where: { id: req.user.trainerId, gymId: req.user.gymId },
-  });
+  const trainer = await req.models.Trainer.findById(req.user.trainerId).lean();
   await safeNotify(() =>
     notifyTrainerLoggedOutDuringShift({
       gym: req.gym,
+      models: req.models,
       trainer,
       attendance: item,
       reason: req.body?.reason || 'logged-out',
     })
   );
-  await req.prisma.trainerAttendance.update({
-    where: { id: item.id },
-    data: { logoutAlertSentAt: new Date() },
-  });
+  item.logoutAlertSentAt = new Date();
+  await item.save();
   res.json({ ok: true, notified: true });
 });
 

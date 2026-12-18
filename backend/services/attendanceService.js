@@ -42,33 +42,26 @@ const statusForCompletedShift = (item, batches = []) => {
   };
 };
 
-const closeStaleShifts = async (prisma, { gymId, ...filter } = {}) => {
-  if (!gymId) throw new Error('gymId is required to close stale shifts');
-  return prisma.trainerAttendance.updateMany({
-    where: {
-      gymId,
+const closeStaleShifts = (models, filter = {}) =>
+  models.TrainerAttendance.updateMany(
+    {
       ...filter,
-      date: { lt: attendanceDateKey() },
-      checkInTime: { not: null },
+      date: { $lt: attendanceDateKey() },
+      checkInTime: { $ne: null },
       checkOutTime: null,
-      status: { not: 'absent' },
+      status: { $ne: 'absent' },
     },
-    data: { status: 'absent', absentReason: 'no_check_out', outsideGym: false },
-  });
-};
+    { $set: { status: 'absent', absentReason: 'no_check_out', outsideGym: false } }
+  );
 
 const statusForMissingDay = (date) => (isSunday(date) ? 'holiday' : 'absent');
 
-const markMissedDays = async (prisma, { gymId, days = 14 } = {}) => {
-  if (!gymId) throw new Error('gymId is required to mark missed days');
+const markMissedDays = async (models, { days = 14 } = {}) => {
   const today = attendanceDateKey();
-  const trainers = await prisma.trainer.findMany({
-    where: { gymId, status: 'active' },
-    select: { id: true, branchId: true, createdAt: true, joiningDate: true },
-  });
+  const trainers = await models.Trainer.find({ status: 'active' }).select('_id branchId createdAt joiningDate').lean();
   if (!trainers.length) return 0;
 
-  let created = 0;
+  const ops = [];
   for (let offset = days; offset >= 1; offset -= 1) {
     const date = attendanceDateKey(addDays(today, -offset));
     const status = statusForMissingDay(date);
@@ -76,25 +69,26 @@ const markMissedDays = async (prisma, { gymId, days = 14 } = {}) => {
       const createdDay = startOfDay(trainer.createdAt || date);
       const joinedDay = trainer.joiningDate ? startOfDay(trainer.joiningDate) : createdDay;
       if (date <= createdDay || date < joinedDay) continue;
-      try {
-        await prisma.trainerAttendance.create({
-          data: {
-            gymId,
-            trainerId: trainer.id,
-            branchId: trainer.branchId,
-            date,
-            status,
-            absentReason: status === 'absent' ? 'no_check_in' : null,
+      ops.push({
+        updateOne: {
+          filter: { trainerId: trainer._id, date },
+          update: {
+            $setOnInsert: {
+              trainerId: trainer._id,
+              branchId: trainer.branchId,
+              date,
+              status,
+              absentReason: status === 'absent' ? 'no_check_in' : null,
+            },
           },
-        });
-        created += 1;
-      } catch (error) {
-        // Unique constraint = already recorded for that trainer/day
-        if (error?.code !== 'P2002') throw error;
-      }
+          upsert: true,
+        },
+      });
     }
   }
-  return created;
+  if (!ops.length) return 0;
+  const result = await models.TrainerAttendance.bulkWrite(ops, { ordered: false });
+  return result.upsertedCount || 0;
 };
 
 module.exports = {

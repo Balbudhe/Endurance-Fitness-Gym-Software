@@ -26,7 +26,7 @@ export default function TrainerDashboard() {
         subtitle={`${user.name} · ${user.branchName || 'Assigned branch'}`}
       />
 
-      <div className="mb-5 grid gap-3 sm:grid-cols-2">
+      {/* <div className="mb-5 grid gap-3 sm:grid-cols-2">
         <Link
           to="/trainer/admissions/new"
           className="inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white"
@@ -41,9 +41,9 @@ export default function TrainerDashboard() {
           <CalendarCheck2 size={18} />
           Attendance
         </Link>
-      </div>
+      </div> */}
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-5 gap-3">
         <StatCard label="My admissions" value={mine.myAdmissions} />
         <StatCard label="My members" value={mine.myMembers} />
         <StatCard label="Expiring soon" value={mine.myExpiring} />

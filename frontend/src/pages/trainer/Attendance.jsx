@@ -7,11 +7,8 @@ import {
   ChevronRight,
   Clock,
   Lock,
-  LogIn,
-  LogOut,
   Navigation,
   RefreshCw,
-  Timer,
 } from 'lucide-react';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -123,125 +120,171 @@ function LiveClock() {
   );
 }
 
-function LiveShiftMeter({ checkInTime, requiredMinutes }) {
+function useShiftProgress(checkInTime, requiredMinutes) {
   const now = useNow();
+  if (!checkInTime) {
+    return { elapsedSeconds: 0, percent: 0, complete: false, remainingLabel: null };
+  }
   const elapsedSeconds = (now - new Date(checkInTime).getTime()) / 1000;
   const requiredSeconds = (requiredMinutes || 0) * 60;
   const percent = requiredSeconds ? Math.min(100, (elapsedSeconds / requiredSeconds) * 100) : 100;
-  const complete = elapsedSeconds >= requiredSeconds;
-
-  return (
-    <div className="mt-4 rounded-2xl border border-white/10 bg-white/5 p-3">
-      <div className="flex items-baseline justify-between gap-3 text-sm">
-        <span className="text-white/60">On shift</span>
-        <span className="font-semibold tabular-nums text-white">
-          {formatClock(elapsedSeconds)}
-          {requiredMinutes ? (
-            <span className="font-normal text-white/50"> / {formatDuration(requiredMinutes)}</span>
-          ) : null}
-        </span>
-      </div>
-      <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10">
-        <div
-          className={cn('h-full rounded-full transition-all', complete ? 'bg-emerald-400' : 'bg-amber-400')}
-          style={{ width: `${percent}%` }}
-        />
-      </div>
-      <p className={cn('mt-2 text-xs', complete ? 'text-emerald-300' : 'text-white/60')}>
-        {complete
-          ? 'Required hours done. You can check out now.'
-          : `${formatDuration((requiredSeconds - elapsedSeconds) / 60)} left for Present.`}
-      </p>
-    </div>
-  );
+  const complete = !requiredSeconds || elapsedSeconds >= requiredSeconds;
+  return {
+    elapsedSeconds,
+    percent,
+    complete,
+    remainingLabel: complete
+      ? 'Hours done — check out when ready'
+      : `${formatDuration((requiredSeconds - elapsedSeconds) / 60)} left`,
+  };
 }
 
-function MobilePunchCard({
-  type,
-  state,
-  time,
+function PunchDial({
+  mode,
+  checkInTime,
+  checkOutTime,
+  checkInAt,
+  requiredMinutes,
   hint,
   note,
-  actionLabel,
   onAction,
-  locationHint,
 }) {
-  const isIn = type === 'in';
-  const ready = state === 'ready';
-  const done = state === 'done';
+  // mode: 'check-in' | 'check-out' | 'done' | 'locked'
+  const ready = mode === 'check-in' || mode === 'check-out';
+  const onShift = mode === 'check-out';
+  const { elapsedSeconds, percent, complete, remainingLabel } = useShiftProgress(
+    onShift ? checkInAt : null,
+    requiredMinutes
+  );
+
+  const ring = 112;
+  const stroke = 7;
+  const r = (ring - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const offset = c - (percent / 100) * c;
+
+  const dialLabel =
+    mode === 'check-in' ? 'Check in' : mode === 'check-out' ? 'Check out' : mode === 'done' ? 'Done' : 'Locked';
 
   return (
-    <div
-      className={cn(
-        'rounded-3xl border p-4 shadow-sm',
-        ready
-          ? isIn
-            ? 'border-emerald-200 bg-gradient-to-br from-emerald-50 to-white'
-            : 'border-indigo-200 bg-gradient-to-br from-indigo-50 to-white'
-          : 'border-slate-200 bg-white'
-      )}
-    >
-      <div className="flex items-start gap-3">
-        <div
-          className={cn(
-            'flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white shadow-md',
-            ready || done
-              ? isIn
-                ? 'bg-gradient-to-br from-emerald-500 to-teal-600'
-                : 'bg-gradient-to-br from-indigo-500 to-violet-600'
-              : 'bg-slate-300'
-          )}
-        >
-          {isIn ? <LogIn size={20} /> : <LogOut size={20} />}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-slate-400">
-              {isIn ? 'Check in' : 'Check out'}
-            </p>
-            {done ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                <CheckCircle2 size={11} />
-                Done
-              </span>
-            ) : ready ? (
-              <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white">
-                Open now
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-500">
-                <Lock size={10} />
-                {state === 'waiting' ? 'Later' : state === 'holiday' ? 'Holiday' : 'Locked'}
-              </span>
+    <div className="mx-auto mt-5 w-full max-w-[17rem]">
+      <div className="flex items-center justify-between gap-3 px-1">
+        <div className="min-w-0 text-left">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">In</p>
+          <p
+            className={cn(
+              'mt-0.5 text-sm font-semibold tabular-nums',
+              checkInTime ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
             )}
-          </div>
-          <p className={cn('mt-1 text-3xl font-semibold tabular-nums tracking-tight', done ? 'text-slate-900' : 'text-slate-300')}>
-            {time || '--:--'}
+          >
+            {checkInTime || '--:--'}
           </p>
-          <p className="mt-1 text-sm text-slate-500">{note || hint}</p>
+        </div>
+        <div className="min-w-0 text-right">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">Out</p>
+          <p
+            className={cn(
+              'mt-0.5 text-sm font-semibold tabular-nums',
+              checkOutTime ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
+            )}
+          >
+            {checkOutTime || '--:--'}
+          </p>
         </div>
       </div>
 
-      {ready ? (
-        <button
-          type="button"
-          onClick={onAction}
-          className={cn(
-            'mt-4 flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3.5 text-sm font-semibold text-white shadow-lg active:scale-[0.99]',
-            isIn
-              ? 'bg-gradient-to-r from-emerald-500 to-teal-600 shadow-emerald-600/25'
-              : 'bg-gradient-to-r from-indigo-500 to-violet-600 shadow-indigo-600/25'
-          )}
+      <div className="relative mx-auto mt-3 flex h-[7.25rem] w-[7.25rem] items-center justify-center">
+        <svg
+          width={ring}
+          height={ring}
+          viewBox={`0 0 ${ring} ${ring}`}
+          className="absolute inset-0 -rotate-90"
+          aria-hidden
         >
-          <Camera size={18} />
-          {actionLabel}
-        </button>
+          <circle
+            cx={ring / 2}
+            cy={ring / 2}
+            r={r}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={stroke}
+            className="text-[var(--surface-muted)]"
+          />
+          {onShift || mode === 'done' ? (
+            <circle
+              cx={ring / 2}
+              cy={ring / 2}
+              r={r}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={stroke}
+              strokeLinecap="round"
+              strokeDasharray={c}
+              strokeDashoffset={mode === 'done' ? 0 : offset}
+              className={cn(
+                'transition-[stroke-dashoffset] duration-700',
+                mode === 'done' || complete
+                  ? 'text-emerald-500'
+                  : 'text-amber-500'
+              )}
+            />
+          ) : null}
+        </svg>
+
+        {ready ? (
+          <button
+            type="button"
+            onClick={onAction}
+            className={cn(
+              'relative z-[1] flex h-[5.35rem] w-[5.35rem] flex-col items-center justify-center rounded-full text-white shadow-lg transition active:scale-[0.97]',
+              mode === 'check-in'
+                ? 'bg-slate-900 shadow-slate-900/25 hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:shadow-white/10 dark:hover:bg-white/90'
+                : 'bg-emerald-600 shadow-emerald-600/30 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400'
+            )}
+          >
+            <Camera size={18} className="mb-1 opacity-90" />
+            <span className="text-[13px] font-semibold leading-none">{dialLabel}</span>
+          </button>
+        ) : (
+          <div
+            className={cn(
+              'relative z-[1] flex h-[5.35rem] w-[5.35rem] flex-col items-center justify-center rounded-full border',
+              mode === 'done'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                : 'border-[var(--surface-border)] bg-[var(--surface-muted)] text-[var(--text-muted)]'
+            )}
+          >
+            {mode === 'done' ? <CheckCircle2 size={22} className="mb-1" /> : <Lock size={18} className="mb-1" />}
+            <span className="text-[13px] font-semibold leading-none">{dialLabel}</span>
+          </div>
+        )}
+      </div>
+
+      {onShift ? (
+        <div className="mt-3 text-center">
+          <p className="text-sm font-semibold tabular-nums text-[var(--text-primary)]">
+            {formatClock(elapsedSeconds)}
+            {requiredMinutes ? (
+              <span className="font-normal text-[var(--text-muted)]"> / {formatDuration(requiredMinutes)}</span>
+            ) : null}
+          </p>
+          <p
+            className={cn(
+              'mt-0.5 text-xs',
+              complete ? 'text-emerald-600 dark:text-emerald-400' : 'text-[var(--text-muted)]'
+            )}
+          >
+            {remainingLabel}
+          </p>
+        </div>
+      ) : note || hint ? (
+        <p className="mt-3 line-clamp-2 text-center text-xs text-[var(--text-muted)]">{note || hint}</p>
       ) : null}
 
-      {ready && locationHint ? (
-        <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-500">
-          <Navigation size={12} />
-          {locationHint}
+      {ready ? (
+        <p className="mt-2 flex items-center justify-center gap-1 text-[11px] text-[var(--text-muted)]">
+          <Navigation size={11} />
+          Selfie + GPS at branch
         </p>
       ) : null}
     </div>
@@ -416,7 +459,7 @@ export default function TrainerAttendancePage() {
         : `Checked in at ${today.checkInLabel || '—'}, checked out at ${today.checkOutLabel || '—'}.`;
   } else if (onShift) {
     title = `Checked in at ${today.checkInLabel}`;
-    message = 'Stay within 200m and check out before you leave.';
+    message = `Stay at the branch (within ${todayData?.geofenceMeters || 200}m). Check-out only works at the branch location.`;
   } else if (windowInfo?.isHoliday) {
     title = 'Sunday holiday';
     message = 'No check-in needed today.';
@@ -425,7 +468,7 @@ export default function TrainerAttendancePage() {
     message = 'Ask the owner to assign your batch timings.';
   } else if (windowInfo?.canCheckIn) {
     title = 'Ready to check in';
-    message = `${formatBatchRange(windowInfo.activeBatch)} is live. Take a selfie to check in.`;
+    message = `${formatBatchRange(windowInfo.activeBatch)} is live. Check in only at the branch location.`;
   } else {
     title = upcoming ? `Check-in opens at ${formatTime12(upcoming.startTime)}` : 'No more batches today';
     message = upcoming
@@ -450,7 +493,7 @@ export default function TrainerAttendancePage() {
   const checkInHint = {
     holiday: 'Sunday holiday',
     locked: 'Batch hours not assigned yet',
-    ready: `${formatBatchRange(windowInfo?.activeBatch)} is live`,
+    ready: `${formatBatchRange(windowInfo?.activeBatch)} · must be at branch`,
     waiting: upcoming ? `Opens at ${formatTime12(upcoming.startTime)}` : '',
     closed: 'Closed for today',
   }[checkInState];
@@ -459,7 +502,9 @@ export default function TrainerAttendancePage() {
   const checkOutHint = {
     holiday: 'Enjoy your day off',
     locked: 'Available after check-in',
-    ready: requiredLabel ? `Stay ${requiredLabel} to be marked present` : 'Check out any time',
+    ready: requiredLabel
+      ? `Must be at branch · stay ${requiredLabel} for present`
+      : 'Must check out at the branch',
   }[checkOutState];
 
   const createdYmd = todayData?.trainerCreatedAt ? ymdIst(todayData.trainerCreatedAt) : null;
@@ -508,120 +553,73 @@ export default function TrainerAttendancePage() {
           ? locationState.message
           : 'Your GPS location will be saved with this selfie.';
 
-  const locationHint =
-    locationState.status === 'loading'
-      ? 'Preparing GPS…'
-      : 'Camera + GPS required';
-
   const navButton =
     'inline-flex items-center gap-1 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-3 py-2 text-sm font-medium text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)] disabled:opacity-40';
 
+  const punchMode = checkedOut
+    ? 'done'
+    : checkOutState === 'ready'
+      ? 'check-out'
+      : checkInState === 'ready'
+        ? 'check-in'
+        : 'locked';
+
+  const punchHint =
+    punchMode === 'check-in'
+      ? checkInHint
+      : punchMode === 'check-out'
+        ? checkOutHint
+        : checkInHint || checkOutHint;
+
+  const punchNote =
+    punchMode === 'done'
+      ? `${isPresent(today?.status) ? 'Present' : 'Absent'}${
+          today?.workedLabel && today?.requiredLabel
+            ? ` · ${today.workedLabel}/${today.requiredLabel}`
+            : ''
+        }`
+      : today?.lateCheckIn && checkedIn
+        ? 'Late check-in'
+        : null;
+
   return (
     <div className="mx-auto max-w-6xl space-y-4 sm:space-y-6">
-      <section className="relative overflow-hidden rounded-[1.75rem] bg-slate-950 p-5 text-white shadow-lg sm:rounded-3xl sm:p-8">
-        <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-emerald-500/15 blur-2xl" />
-        <p className="text-xs text-white/55 sm:text-sm">
-          {labelFor(todayYmd, { weekday: 'long', day: 'numeric', month: 'long' })} · <LiveClock />
-        </p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h1>
-        <p className="mt-2 max-w-xl text-sm leading-6 text-white/70">{message}</p>
-        {onShift ? <LiveShiftMeter checkInTime={today.checkInTime} requiredMinutes={requiredMinutes} /> : null}
-        {batches.length ? (
-          <p className="mt-4 flex flex-wrap items-center gap-2 text-xs text-white/50">
-            <Clock size={13} />
-            {batches.map(formatBatchRange).join(' · ')}
-          </p>
-        ) : null}
-      </section>
-
-      {/* Mobile check-in / check-out */}
-      <section className="space-y-3 lg:hidden">
-        <div className="flex items-center justify-between gap-2 px-0.5">
-          <h2 className="text-base font-semibold text-slate-900">Today&apos;s attendance</h2>
-          <span className="text-xs font-medium text-slate-500">
-            {checkedOut ? 'Complete' : checkedIn ? 'Step 2/2' : 'Step 1/2'}
-          </span>
-        </div>
-
-        <MobilePunchCard
-          type="in"
-          state={checkInState}
-          time={today?.checkInLabel}
-          hint={checkInHint}
-          note={
-            checkedIn ? (
-              today?.lateCheckIn ? (
-                <span className="font-medium text-amber-700">Late check-in</span>
-              ) : (
-                <span className="font-medium text-emerald-700">Checked in</span>
-              )
-            ) : null
-          }
-          actionLabel="Open camera & check in"
-          onAction={() => openCamera('in')}
-          locationHint={locationHint}
-        />
-
-        {onShift ? (
-          <div className="flex items-center justify-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-            <Timer size={14} />
-            Shift running · check out when you leave
-          </div>
-        ) : null}
-
-        <MobilePunchCard
-          type="out"
-          state={checkOutState}
-          time={today?.checkOutLabel}
-          hint={checkOutHint}
-          note={
-            checkedOut ? (
-              <span className={cn('font-medium', isPresent(today.status) ? 'text-emerald-700' : 'text-rose-600')}>
-                {isPresent(today.status) ? 'Present' : 'Absent'}
-                {today.workedLabel && today.requiredLabel
-                  ? ` · ${today.workedLabel} of ${today.requiredLabel}`
-                  : ''}
-              </span>
-            ) : null
-          }
-          actionLabel="Open camera & check out"
-          onAction={() => openCamera('out')}
-          locationHint={locationHint}
-        />
-      </section>
-
-      {/* Desktop check-in / check-out */}
-      <section className="relative hidden overflow-hidden rounded-3xl border border-slate-200 bg-white p-5 shadow-sm lg:block">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold text-slate-900">Today&apos;s check-in & check-out</h2>
-          {today ? statusBadge(today.status) : null}
-        </div>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <MobilePunchCard
-            type="in"
-            state={checkInState}
-            time={today?.checkInLabel}
-            hint={checkInHint}
-            note={checkedIn ? (today?.lateCheckIn ? 'Late check-in' : 'Checked in') : null}
-            actionLabel="Check in with camera"
-            onAction={() => openCamera('in')}
+      <section className="mx-auto w-full max-w-sm overflow-hidden rounded-3xl border border-[var(--surface-border)] bg-[var(--surface-card)] shadow-sm">
+        <div className="relative px-5 pb-5 pt-5">
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-brand-500/[0.08] to-transparent dark:from-brand-400/[0.12]"
+            aria-hidden
           />
-          <MobilePunchCard
-            type="out"
-            state={checkOutState}
-            time={today?.checkOutLabel}
-            hint={checkOutHint}
-            note={
-              checkedOut
-                ? `${isPresent(today.status) ? 'Present' : 'Absent'}${
-                    today.workedLabel && today.requiredLabel
-                      ? ` · ${today.workedLabel} of ${today.requiredLabel}`
-                      : ''
-                  }`
-                : null
-            }
-            actionLabel="Check out with camera"
-            onAction={() => openCamera('out')}
+
+          <div className="relative flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs text-[var(--text-muted)]">
+                {labelFor(todayYmd, { weekday: 'short', day: 'numeric', month: 'short' })} · <LiveClock />
+              </p>
+              <h1 className="mt-1.5 text-lg font-semibold tracking-tight text-[var(--text-primary)]">
+                {title}
+              </h1>
+              <p className="mt-1 text-sm leading-5 text-[var(--text-muted)]">{message}</p>
+            </div>
+            {today ? statusBadge(today.status) : null}
+          </div>
+
+          {batches.length ? (
+            <p className="relative mt-3 inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--surface-muted)] px-2.5 py-1 text-[11px] text-[var(--text-muted)]">
+              <Clock size={11} className="shrink-0" />
+              <span className="truncate">{batches.map(formatBatchRange).join(' · ')}</span>
+            </p>
+          ) : null}
+
+          <PunchDial
+            mode={punchMode}
+            checkInTime={today?.checkInLabel}
+            checkOutTime={today?.checkOutLabel}
+            checkInAt={today?.checkInTime}
+            requiredMinutes={requiredMinutes}
+            hint={punchHint}
+            note={punchNote}
+            onAction={() => openCamera(punchMode === 'check-out' ? 'out' : 'in')}
           />
         </div>
       </section>

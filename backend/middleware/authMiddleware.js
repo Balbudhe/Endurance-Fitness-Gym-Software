@@ -1,5 +1,5 @@
 const jwt = require('jsonwebtoken');
-const { getPrisma } = require('../config/prisma');
+const Gym = require('../models/platform/Gym');
 
 const readToken = (req) => {
   const header = req.headers.authorization || '';
@@ -14,8 +14,8 @@ const attachUserFromToken = async (req, token, { ignoreExpiration = false } = {}
     throw error;
   }
   const payload = jwt.verify(token, process.env.JWT_SECRET, { ignoreExpiration });
-  const prisma = getPrisma();
-  const gym = await prisma.gym.findUnique({ where: { id: payload.gymId } });
+  const GymModel = Gym();
+  const gym = await GymModel.findById(payload.gymId);
   if (!gym || gym.status !== 'active') {
     const error = new Error('Gym is not active');
     error.statusCode = 401;
@@ -29,8 +29,6 @@ const attachUserFromToken = async (req, token, { ignoreExpiration = false } = {}
     trainerId: payload.trainerId || null,
   };
   req.gym = gym;
-  req.prisma = prisma;
-  req.gymId = gym.id;
 };
 
 const auth = async (req, res, next) => {

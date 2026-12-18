@@ -10,6 +10,7 @@ router.use(auth, tenant, branchScope, requireRole('OWNER'));
 
 router.get('/', controller.listBranches);
 router.post('/', controller.createBranch);
+router.post('/resolve-maps-url', controller.resolveMapsUrl);
 router.get('/:id/overview', controller.branchOverview);
 router.get('/:id', controller.getBranch);
 router.put('/:id', controller.updateBranch);

@@ -167,7 +167,7 @@ export default function OwnerDashboard() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-4 gap-3">
         <KpiCard
           label="Active members"
           value={stats.activeMembers}
@@ -179,7 +179,7 @@ export default function OwnerDashboard() {
         <KpiCard
           label="Collected today"
           value={formatMoney(collectedToday.total)}
-          hint={`${formatMoney(collectedToday.cash)} cash ? ${formatMoney(collectedToday.online)} online`}
+          hint={`${formatMoney(collectedToday.cash)} cash · ${formatMoney(collectedToday.online)} online`}
           icon={IndianRupee}
           to="/owner/payments"
           accent="success"

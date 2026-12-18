@@ -15,6 +15,25 @@ export const formatTime12 = (hhmm) => {
   return `${hour12}:${String(minute).padStart(2, '0')} ${period}`;
 };
 
+/** Half-hour slots only (e.g. 06:00, 06:30, … 23:30). */
+export const HALF_HOUR_OPTIONS = Array.from({ length: 48 }, (_, index) => {
+  const hour = Math.floor(index / 2);
+  const minute = index % 2 === 0 ? 0 : 30;
+  const value = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  return { value, label: formatTime12(value) };
+});
+
+export const snapToHalfHour = (hhmm) => {
+  if (!hhmm) return '';
+  const [hourPart, minutePart] = String(hhmm).split(':');
+  const hour = Number(hourPart);
+  const minute = Number(minutePart);
+  if (Number.isNaN(hour) || Number.isNaN(minute)) return hhmm;
+  const snapped = minute < 15 ? 0 : minute < 45 ? 30 : 0;
+  const nextHour = minute >= 45 ? (hour + 1) % 24 : hour;
+  return `${String(nextHour).padStart(2, '0')}:${String(snapped).padStart(2, '0')}`;
+};
+
 export const formatBatchRange = (batch) => {
   if (!batch) return '';
   const meta = BATCH_OPTIONS.find((item) => item.id === batch.name);
@@ -44,8 +63,8 @@ export const batchesToState = (batches = []) => {
     if (!state[batch.name]) return;
     state[batch.name] = {
       selected: true,
-      startTime: batch.startTime || state[batch.name].startTime,
-      endTime: batch.endTime || state[batch.name].endTime,
+      startTime: snapToHalfHour(batch.startTime) || state[batch.name].startTime,
+      endTime: snapToHalfHour(batch.endTime) || state[batch.name].endTime,
     };
   });
   return state;
@@ -54,8 +73,8 @@ export const batchesToState = (batches = []) => {
 export const stateToBatches = (state) =>
   BATCH_OPTIONS.filter((batch) => state[batch.id]?.selected).map((batch) => ({
     name: batch.id,
-    startTime: state[batch.id].startTime,
-    endTime: state[batch.id].endTime,
+    startTime: snapToHalfHour(state[batch.id].startTime) || state[batch.id].startTime,
+    endTime: snapToHalfHour(state[batch.id].endTime) || state[batch.id].endTime,
   }));
 
 export const validateBatchState = (state) => {

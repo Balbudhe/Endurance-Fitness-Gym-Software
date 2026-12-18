@@ -1,7 +1,14 @@
-const { getPrisma, connectDb, disconnectDb } = require('../config/prisma');
+const { getGymConnection, createAndCacheGymConnection, testConnectionUri } = require('../config/databaseManager');
+const { registerGymModels } = require('../models/gym');
+
+const getModels = async (gymId) => {
+  const connection = await getGymConnection(gymId);
+  return registerGymModels(connection);
+};
 
 module.exports = {
-  getPrisma,
-  connectDb,
-  disconnectDb,
+  getModels,
+  getGymConnection,
+  createAndCacheGymConnection,
+  testConnectionUri,
 };

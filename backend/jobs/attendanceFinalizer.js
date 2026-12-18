@@ -1,24 +1,27 @@
-const { getPrisma } = require('../config/prisma');
+const Gym = require('../models/platform/Gym');
+const { getGymConnection } = require('../config/databaseManager');
+const { registerGymModels } = require('../models/gym');
 const { closeStaleShifts, markMissedDays } = require('../services/attendanceService');
 const { ymdIst } = require('../utils/dates');
+const { runWithGym } = require('../utils/gymContext');
 
 const LOOKBACK_DAYS = Number(process.env.ATTENDANCE_LOOKBACK_DAYS || 14);
 
 const finalizeGym = async (gym) => {
-  const prisma = getPrisma();
-  const closed = await closeStaleShifts(prisma, { gymId: gym.id });
-  const created = await markMissedDays(prisma, { gymId: gym.id, days: LOOKBACK_DAYS });
-  return { closed: closed.count || 0, created };
+  const connection = await getGymConnection(gym._id);
+  const models = registerGymModels(connection);
+  const closed = await closeStaleShifts(models);
+  const created = await markMissedDays(models, { days: LOOKBACK_DAYS });
+  return { closed: closed.modifiedCount || 0, created };
 };
 
 const runAttendanceFinalizer = async () => {
-  const prisma = getPrisma();
-  const gyms = await prisma.gym.findMany({ where: { status: 'active' } });
+  const gyms = await Gym().find({ status: 'active' });
   let closed = 0;
   let created = 0;
   for (const gym of gyms) {
     try {
-      const result = await finalizeGym(gym);
+      const result = await runWithGym(gym._id, () => finalizeGym(gym));
       closed += result.closed;
       created += result.created;
     } catch (error) {

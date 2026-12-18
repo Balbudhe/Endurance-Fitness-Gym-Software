@@ -18,8 +18,19 @@ import Modal from '../../components/common/Modal';
 import ConfirmDialog from '../../components/common/ConfirmDialog';
 import FormField from '../../components/forms/FormField';
 import EmptyState from '../../components/common/EmptyState';
+import BranchLocationPicker from '../../components/branches/BranchLocationPicker';
 import { statusBadge } from '../../components/common/Badge';
 import { cn } from '../../utils/format';
+import { getPrecisePosition } from '../../utils/geolocation';
+import { buildGoogleMapsUrl, parseGoogleMapsUrl } from '../../utils/googleMapsUrl';
+
+const emptyLocation = () => ({
+  lat: null,
+  lng: null,
+  accuracy: null,
+  address: '',
+  mapsUrl: '',
+});
 
 export default function Branches() {
   const { branches, reloadBranches } = useBranch();
@@ -28,6 +39,11 @@ export default function Branches() {
   const [editing, setEditing] = useState(null);
   const [confirm, setConfirm] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [applyingMaps, setApplyingMaps] = useState(false);
+  const [mapsUrlInput, setMapsUrlInput] = useState('');
+  const [locationMethod, setLocationMethod] = useState('gps');
+  const [location, setLocation] = useState(emptyLocation());
   const { register, handleSubmit, reset, formState: { errors } } = useForm();
 
   const stats = useMemo(() => {
@@ -44,18 +60,37 @@ export default function Branches() {
 
   const openCreate = () => {
     setEditing(null);
-    reset({});
+    setLocation(emptyLocation());
+    setMapsUrlInput('');
+    setLocationMethod('gps');
+    reset({ geofenceMeters: 200 });
     setOpen(true);
   };
 
   const openEdit = (branch) => {
     setEditing(branch);
+    const mapsUrl =
+      branch.location?.mapsUrl ||
+      (branch.location?.lat != null
+        ? buildGoogleMapsUrl(branch.location.lat, branch.location.lng)
+        : '');
+    const usedMapsLink = Boolean(branch.location?.mapsUrl);
+    setLocation({
+      lat: branch.location?.lat ?? null,
+      lng: branch.location?.lng ?? null,
+      accuracy: branch.location?.accuracy ?? null,
+      address: branch.location?.address || '',
+      mapsUrl,
+    });
+    setMapsUrlInput(mapsUrl);
+    setLocationMethod(usedMapsLink ? 'maps' : 'gps');
     reset({
       name: branch.name || '',
       branchCode: branch.branchCode || '',
       city: branch.city || '',
       state: branch.state || '',
       pincode: branch.pincode || '',
+      geofenceMeters: branch.geofenceMeters || 200,
     });
     setOpen(true);
   };
@@ -63,14 +98,102 @@ export default function Branches() {
   const closeModal = () => {
     setOpen(false);
     setEditing(null);
+    setLocation(emptyLocation());
+    setMapsUrlInput('');
+    setLocationMethod('gps');
     reset({});
   };
 
+  const captureLocation = async () => {
+    setLocating(true);
+    try {
+      const point = await getPrecisePosition({ timeoutMs: 22000, targetAccuracy: 40 });
+      const url = buildGoogleMapsUrl(point.lat, point.lng);
+      setLocation({
+        lat: point.lat,
+        lng: point.lng,
+        accuracy: point.accuracy,
+        address: '',
+        mapsUrl: url,
+      });
+      setMapsUrlInput(url);
+      setLocationMethod('gps');
+      toast.push('Branch GPS captured');
+    } catch (error) {
+      toast.push(error.message || 'Could not capture location', 'error');
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const applyMapsUrl = async () => {
+    const raw = mapsUrlInput.trim();
+    if (!raw) {
+      toast.push('Paste a Google Maps link first', 'error');
+      return;
+    }
+
+    const parsed = parseGoogleMapsUrl(raw);
+    if (parsed) {
+      setLocation({
+        lat: parsed.lat,
+        lng: parsed.lng,
+        accuracy: null,
+        address: '',
+        mapsUrl: raw,
+      });
+      setLocationMethod('maps');
+      toast.push('Location set from Google Maps link');
+      return;
+    }
+
+    setApplyingMaps(true);
+    try {
+      const { data } = await api.post('/branches/resolve-maps-url', { mapsUrl: raw });
+      if (!data?.location?.lat) {
+        throw new Error(data?.message || 'Could not read coordinates from that link');
+      }
+      setLocation({
+        lat: data.location.lat,
+        lng: data.location.lng,
+        accuracy: null,
+        address: data.location.address || '',
+        mapsUrl: raw,
+      });
+      setLocationMethod('maps');
+      toast.push('Location set from Google Maps link');
+    } catch (error) {
+      toast.push(
+        error.response?.data?.message ||
+          error.message ||
+          'Could not read that Google Maps link. Open the place and copy the full share URL.',
+        'error'
+      );
+    } finally {
+      setApplyingMaps(false);
+    }
+  };
+
   const save = async (values) => {
+    const hasCoords = location.lat != null && location.lng != null;
+    const hasMapsUrl = Boolean(mapsUrlInput.trim() || location.mapsUrl);
+    if (!hasCoords && !hasMapsUrl) {
+      toast.push('Use current location or paste a Google Maps link', 'error');
+      return;
+    }
     setSaving(true);
     try {
-      if (editing) await api.put(`/branches/${editing._id}`, values);
-      else await api.post('/branches', values);
+      const payload = {
+        ...values,
+        latitude: location.lat,
+        longitude: location.lng,
+        accuracy: location.accuracy,
+        locationAddress: location.address || undefined,
+        mapsUrl: mapsUrlInput.trim() || location.mapsUrl || undefined,
+        geofenceMeters: Number(values.geofenceMeters) || 200,
+      };
+      if (editing) await api.put(`/branches/${editing._id}`, payload);
+      else await api.post('/branches', payload);
       toast.push(editing ? 'Branch updated' : 'Branch added');
       closeModal();
       reloadBranches();
@@ -88,6 +211,9 @@ export default function Branches() {
     reloadBranches();
   };
 
+  const locationReady = location.lat != null && location.lng != null;
+  const canSave = locationReady || Boolean(mapsUrlInput.trim());
+
   return (
     <div className="mx-auto max-w-6xl">
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -97,7 +223,7 @@ export default function Branches() {
           </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">Branches</h1>
           <p className="mt-1 text-sm text-slate-500">
-            Manage every physical location under your gym.
+            Manage every physical location under your gym. GPS is used for trainer check-in geofencing.
           </p>
         </div>
         <button
@@ -165,8 +291,13 @@ export default function Branches() {
                       <MapPin size={14} className="shrink-0 text-slate-400" />
                       <span>
                         {[branch.city, branch.state, branch.pincode].filter(Boolean).join(', ') ||
-                          'Location not set'}
+                          'City not set'}
                       </span>
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {branch.location?.lat != null
+                        ? `GPS set · geofence ${branch.geofenceMeters || 200}m`
+                        : 'GPS not set — trainers cannot be geofenced'}
                     </p>
                   </div>
                 </div>
@@ -246,10 +377,20 @@ export default function Branches() {
         onClose={closeModal}
         wide
       >
-        <form onSubmit={handleSubmit(save)} className="space-y-5">
-          <div className="rounded-xl border border-slate-100 bg-slate-50 p-4">
-            <p className="mb-3 text-sm font-semibold text-slate-800">Branch details</p>
-            <div className="grid gap-3 sm:grid-cols-2">
+        <form onSubmit={handleSubmit(save)} className="space-y-4">
+          <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-100 px-4 py-4 sm:px-5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+                Step 1 · Branch profile
+              </p>
+              <h3 className="mt-1 text-base font-semibold tracking-tight text-slate-900">
+                Basic details
+              </h3>
+              <p className="mt-1 text-sm text-slate-500">
+                Name and address used across admissions, trainers, and reports.
+              </p>
+            </div>
+            <div className="grid gap-3 p-4 sm:grid-cols-2 sm:p-5">
               <FormField label="Branch name" error={errors.name?.message}>
                 <input
                   placeholder="Pune Main Branch"
@@ -265,13 +406,28 @@ export default function Branches() {
               <FormField label="State">
                 <input placeholder="Maharashtra" {...register('state')} />
               </FormField>
-              <FormField label="Pincode">
-                <input placeholder="411001" {...register('pincode')} />
-              </FormField>
+              <div className="sm:col-span-2 sm:max-w-xs">
+                <FormField label="Pincode">
+                  <input placeholder="411001" {...register('pincode')} />
+                </FormField>
+              </div>
             </div>
-          </div>
+          </section>
 
-          <div className="flex gap-2">
+          <BranchLocationPicker
+            method={locationMethod}
+            onMethodChange={setLocationMethod}
+            location={location}
+            mapsUrlInput={mapsUrlInput}
+            onMapsUrlChange={setMapsUrlInput}
+            locating={locating}
+            applyingMaps={applyingMaps}
+            onCaptureGps={captureLocation}
+            onApplyMapsUrl={applyMapsUrl}
+            geofenceRegister={register('geofenceMeters')}
+          />
+
+          <div className="sticky bottom-0 -mx-1 flex gap-2 border-t border-slate-100 bg-white/95 px-1 pt-4 backdrop-blur">
             <button
               type="button"
               onClick={closeModal}
@@ -281,10 +437,16 @@ export default function Branches() {
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !canSave}
               className="flex-[1.4] rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-60"
             >
-              {saving ? 'Saving...' : editing ? 'Save changes' : 'Create branch'}
+              {saving
+                ? 'Saving...'
+                : editing
+                  ? 'Save branch'
+                  : locationReady
+                    ? 'Create branch'
+                    : 'Set location to continue'}
             </button>
           </div>
         </form>

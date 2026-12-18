@@ -1,4 +1,5 @@
-import { Navigate, Outlet } from 'react-router-dom';
+import { useState } from 'react';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { BranchProvider } from '../../context/BranchContext';
 import { TrainerShiftProvider, useTrainerShift } from '../../context/TrainerShiftContext';
@@ -7,9 +8,10 @@ import Header from './Header';
 import ScrollMain from './ScrollMain';
 import Spinner from '../common/Spinner';
 import MobileBottomNav from '../mobile/MobileBottomNav';
+import MobileMoreSheet from '../mobile/MobileMoreSheet';
 import InstallPrompt from '../mobile/InstallPrompt';
 import OnlineStatus from '../mobile/OnlineStatus';
-import { trainerPrimaryTabs } from '../../config/mobileNav';
+import { trainerMoreLinks, trainerPrimaryTabs } from '../../config/mobileNav';
 
 function ShiftBanner() {
   const shift = useTrainerShift();
@@ -30,6 +32,9 @@ function ShiftBanner() {
 
 function TrainerShell() {
   const shift = useTrainerShift();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { pathname } = useLocation();
+  const moreActive = trainerMoreLinks.some((link) => pathname.startsWith(link.to));
 
   const refresh = async () => {
     await shift?.refresh?.();
@@ -48,7 +53,17 @@ function TrainerShell() {
         <ScrollMain onRefresh={refresh}>
           <Outlet />
         </ScrollMain>
-        <MobileBottomNav tabs={trainerPrimaryTabs} />
+        <MobileBottomNav
+          tabs={trainerPrimaryTabs}
+          activeMore={moreOpen || moreActive}
+          onMore={() => setMoreOpen(true)}
+        />
+        <MobileMoreSheet
+          open={moreOpen}
+          title="More"
+          links={trainerMoreLinks}
+          onClose={() => setMoreOpen(false)}
+        />
         <InstallPrompt />
       </div>
     </div>

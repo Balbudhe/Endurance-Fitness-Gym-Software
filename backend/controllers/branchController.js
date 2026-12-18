@@ -1,36 +1,41 @@
+const mongoose = require('mongoose');
 const asyncHandler = require('../utils/asyncHandler');
 const { nextBranchCode } = require('../utils/codes');
 const { startOfDay } = require('../utils/dates');
 const { expiryFilter } = require('../services/membershipService');
 const { attendanceDateKey, PRESENT_STATUSES } = require('../services/attendanceService');
-const { toApi, toApiList } = require('../utils/serialize');
+const { parseBranchLocation, parseGoogleMapsUrl, withAddress, GEOFENCE_METERS } = require('../utils/geoLocation');
 
-const withCounts = async (prisma, gymId, branches) => {
+const parseGeofenceMeters = (value) => {
+  if (value === undefined || value === null || value === '') return null;
+  const meters = Number(value);
+  if (!Number.isFinite(meters)) return null;
+  return Math.min(2000, Math.max(50, Math.round(meters)));
+};
+
+const withCounts = async (models, branches) => {
   const today = attendanceDateKey();
   const expiring = expiryFilter('expiring', 7);
 
   return Promise.all(
     branches.map(async (branch) => {
-      const branchId = branch.id;
+      const branchId = branch._id;
       const [trainers, members, activeMembers, expiringMembers, expiredMembers, presentToday] =
         await Promise.all([
-          prisma.trainer.count({ where: { gymId, branchId, status: 'active' } }),
-          prisma.member.count({ where: { gymId, branchId, status: { not: 'inactive' } } }),
-          prisma.member.count({ where: { gymId, branchId, ...expiryFilter('active') } }),
-          prisma.member.count({ where: { gymId, branchId, ...expiring } }),
-          prisma.member.count({ where: { gymId, branchId, ...expiryFilter('expired') } }),
-          prisma.trainerAttendance.count({
-            where: {
-              gymId,
-              branchId,
-              date: today,
-              status: { in: PRESENT_STATUSES },
-            },
+          models.Trainer.countDocuments({ branchId, status: 'active' }),
+          models.Member.countDocuments({ branchId, status: { $ne: 'inactive' } }),
+          models.Member.countDocuments({ branchId, ...expiryFilter('active') }),
+          models.Member.countDocuments({ branchId, ...expiring }),
+          models.Member.countDocuments({ branchId, ...expiryFilter('expired') }),
+          models.TrainerAttendance.countDocuments({
+            branchId,
+            date: today,
+            status: { $in: PRESENT_STATUSES },
           }),
         ]);
 
       return {
-        ...toApi(branch),
+        ...branch.toObject(),
         counts: {
           trainers,
           members,
@@ -45,134 +50,152 @@ const withCounts = async (prisma, gymId, branches) => {
 };
 
 exports.listBranches = asyncHandler(async (req, res) => {
-  const branches = await req.prisma.branch.findMany({
-    where: { gymId: req.user.gymId },
-    orderBy: { createdAt: 'asc' },
-  });
-  const items = await withCounts(req.prisma, req.user.gymId, branches);
+  const branches = await req.models.Branch.find().sort({ createdAt: 1 });
+  const items = await withCounts(req.models, branches);
   res.json({ items });
 });
 
 exports.getBranch = asyncHandler(async (req, res) => {
-  const branch = await req.prisma.branch.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId },
-  });
+  const branch = await req.models.Branch.findById(req.params.id);
   if (!branch) return res.status(404).json({ message: 'Branch not found' });
-  const [item] = await withCounts(req.prisma, req.user.gymId, [branch]);
+  const [item] = await withCounts(req.models, [branch]);
   res.json({ item });
+});
+
+exports.resolveMapsUrl = asyncHandler(async (req, res) => {
+  const mapsUrl = String(req.body?.mapsUrl || req.body?.googleMapsUrl || req.body?.url || '').trim();
+  if (!mapsUrl) {
+    return res.status(400).json({ message: 'Google Maps URL is required' });
+  }
+  const parsed = await parseGoogleMapsUrl(mapsUrl);
+  if (!parsed) {
+    return res.status(400).json({
+      message:
+        'Could not read coordinates from that link. Open the place in Google Maps, tap Share, and copy the full URL.',
+    });
+  }
+  const location = await withAddress({
+    lat: parsed.lat,
+    lng: parsed.lng,
+    accuracy: null,
+    address: '',
+    mapsUrl,
+  });
+  res.json({ location });
 });
 
 exports.createBranch = asyncHandler(async (req, res) => {
   const { name, branchCode, address, city, state, pincode, phone, email } = req.body;
   if (!name) return res.status(400).json({ message: 'Branch name is required' });
 
-  const code = (branchCode || (await nextBranchCode(req.prisma, req.user.gymId))).toUpperCase();
-  const exists = await req.prisma.branch.findFirst({
-    where: { gymId: req.user.gymId, branchCode: code },
-  });
+  const location = await parseBranchLocation(req.body);
+  if (!location) {
+    return res.status(400).json({
+      message: 'Branch GPS location is required for trainer check-in / check-out geofencing',
+    });
+  }
+
+  const code = (branchCode || (await nextBranchCode(req.models.Branch))).toUpperCase();
+  const exists = await req.models.Branch.findOne({ branchCode: code });
   if (exists) return res.status(409).json({ message: 'Branch code must be unique inside the gym' });
 
-  const branch = await req.prisma.branch.create({
-    data: {
-      gymId: req.user.gymId,
-      name,
-      branchCode: code,
-      address,
-      city,
-      state,
-      pincode,
-      phone,
-      email: email ? String(email).toLowerCase() : null,
-      status: 'active',
-    },
+  const geofenceMeters = parseGeofenceMeters(req.body.geofenceMeters) || GEOFENCE_METERS;
+
+  const branch = await req.models.Branch.create({
+    name,
+    branchCode: code,
+    address,
+    city,
+    state,
+    pincode,
+    phone,
+    email,
+    location,
+    geofenceMeters,
+    status: 'active',
   });
 
-  await req.prisma.auditLog.create({
-    data: {
-      gymId: req.user.gymId,
-      actorUserId: req.user.userId,
-      actorRole: req.user.role,
-      branchId: branch.id,
-      action: 'BRANCH_CREATE',
-      entity: 'Branch',
-      entityId: branch.id,
-    },
+  await req.models.AuditLog.create({
+    actorUserId: req.user.userId,
+    actorRole: req.user.role,
+    branchId: branch._id,
+    action: 'BRANCH_CREATE',
+    entity: 'Branch',
+    entityId: branch._id,
   });
 
-  res.status(201).json({ item: toApi(branch) });
+  res.status(201).json({ item: branch });
 });
 
 exports.updateBranch = asyncHandler(async (req, res) => {
-  const branch = await req.prisma.branch.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId },
-  });
+  const branch = await req.models.Branch.findById(req.params.id);
   if (!branch) return res.status(404).json({ message: 'Branch not found' });
 
-  const data = {};
   const fields = ['name', 'address', 'city', 'state', 'pincode', 'phone', 'email', 'status'];
   fields.forEach((field) => {
-    if (req.body[field] !== undefined) data[field] = req.body[field];
+    if (req.body[field] !== undefined) branch[field] = req.body[field];
   });
 
   if (req.body.branchCode && req.body.branchCode.toUpperCase() !== branch.branchCode) {
     const code = req.body.branchCode.toUpperCase();
-    const exists = await req.prisma.branch.findFirst({
-      where: { gymId: req.user.gymId, branchCode: code, NOT: { id: branch.id } },
-    });
+    const exists = await req.models.Branch.findOne({ branchCode: code, _id: { $ne: branch._id } });
     if (exists) return res.status(409).json({ message: 'Branch code must be unique inside the gym' });
-    data.branchCode = code;
+    branch.branchCode = code;
   }
 
-  const updated = await req.prisma.branch.update({
-    where: { id: branch.id },
-    data,
-  });
-  res.json({ item: toApi(updated) });
+  const clearLocation =
+    req.body.clearLocation === true ||
+    req.body.location === null ||
+    String(req.body.location || '').toLowerCase() === 'null';
+  if (clearLocation) {
+    branch.location = null;
+  } else {
+    const location = await parseBranchLocation(req.body);
+    if (location) branch.location = location;
+  }
+
+  const geofenceMeters = parseGeofenceMeters(req.body.geofenceMeters);
+  if (geofenceMeters != null) branch.geofenceMeters = geofenceMeters;
+
+  await branch.save();
+  res.json({ item: branch });
 });
 
 exports.deactivateBranch = asyncHandler(async (req, res) => {
-  const branch = await req.prisma.branch.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId },
-  });
+  const branch = await req.models.Branch.findById(req.params.id);
   if (!branch) return res.status(404).json({ message: 'Branch not found' });
-  const updated = await req.prisma.branch.update({
-    where: { id: branch.id },
-    data: { status: branch.status === 'active' ? 'inactive' : 'active' },
-  });
-  res.json({ item: toApi(updated) });
+  branch.status = branch.status === 'active' ? 'inactive' : 'active';
+  await branch.save();
+  res.json({ item: branch });
 });
 
 exports.branchOverview = asyncHandler(async (req, res) => {
-  const branch = await req.prisma.branch.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId },
-  });
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ message: 'Invalid branch id' });
+  }
+  const branch = await req.models.Branch.findById(req.params.id);
   if (!branch) return res.status(404).json({ message: 'Branch not found' });
 
-  const branchId = branch.id;
-  const gymId = req.user.gymId;
+  const branchId = branch._id;
   const today = attendanceDateKey();
-  const [item] = await withCounts(req.prisma, gymId, [branch]);
+  const [item] = await withCounts(req.models, [branch]);
 
   const [recentAdmissions, attendance, membershipStatus] = await Promise.all([
-    req.prisma.member.findMany({
-      where: { gymId, branchId },
-      orderBy: { createdAt: 'desc' },
-      take: 8,
-      include: {
-        createdByTrainer: { select: { id: true, name: true } },
-        assignedTrainer: { select: { id: true, name: true } },
-      },
-    }),
-    req.prisma.trainerAttendance.findMany({
-      where: { gymId, branchId, date: today },
-      include: { trainer: { select: { id: true, name: true } } },
-    }),
+    req.models.Member.find({ branchId })
+      .sort({ createdAt: -1 })
+      .limit(8)
+      .populate('createdByTrainerId', 'name')
+      .populate('assignedTrainerId', 'name')
+      .lean(),
+    req.models.TrainerAttendance.find({ branchId, date: today })
+      .populate('trainerId', 'name')
+      .lean(),
     (async () => {
       const todayStart = startOfDay();
       const [active, expiring, expired] = await Promise.all([
-        req.prisma.member.count({ where: { gymId, branchId, ...expiryFilter('active') } }),
-        req.prisma.member.count({ where: { gymId, branchId, ...expiryFilter('expiring', 7) } }),
-        req.prisma.member.count({ where: { gymId, branchId, ...expiryFilter('expired') } }),
+        req.models.Member.countDocuments({ branchId, ...expiryFilter('active') }),
+        req.models.Member.countDocuments({ branchId, ...expiryFilter('expiring', 7) }),
+        req.models.Member.countDocuments({ branchId, ...expiryFilter('expired') }),
       ]);
       return { active, expiring, expired, asOf: todayStart };
     })(),
@@ -180,8 +203,8 @@ exports.branchOverview = asyncHandler(async (req, res) => {
 
   res.json({
     item,
-    recentAdmissions: toApiList(recentAdmissions),
-    attendance: toApiList(attendance),
+    recentAdmissions,
+    attendance,
     membershipStatus,
   });
 });

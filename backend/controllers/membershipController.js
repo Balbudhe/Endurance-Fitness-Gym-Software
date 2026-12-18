@@ -2,14 +2,10 @@ const asyncHandler = require('../utils/asyncHandler');
 const { parsePagination, paginated } = require('../utils/pagination');
 const { calculateExpiry, computeMembershipStatus } = require('../services/membershipService');
 const { createMembershipPayment } = require('../services/paymentService');
-const { toApi, toApiList } = require('../utils/serialize');
 
 exports.listPlans = asyncHandler(async (req, res) => {
-  const items = await req.prisma.membershipPlan.findMany({
-    where: { gymId: req.user.gymId },
-    orderBy: { price: 'asc' },
-  });
-  res.json({ items: toApiList(items) });
+  const items = await req.models.MembershipPlan.find().sort({ price: 1 });
+  res.json({ items });
 });
 
 exports.createPlan = asyncHandler(async (req, res) => {
@@ -17,77 +13,56 @@ exports.createPlan = asyncHandler(async (req, res) => {
   if (!name || !durationValue || price === undefined) {
     return res.status(400).json({ message: 'Name, duration and price are required' });
   }
-  const item = await req.prisma.membershipPlan.create({
-    data: {
-      gymId: req.user.gymId,
-      name,
-      durationValue: Number(durationValue),
-      durationUnit: durationUnit || 'month',
-      price: Number(price),
-      description: description || null,
-      status: 'active',
-    },
+  const item = await req.models.MembershipPlan.create({
+    name,
+    durationValue,
+    durationUnit: durationUnit || 'month',
+    price,
+    description,
+    status: 'active',
   });
-  res.status(201).json({ item: toApi(item) });
+  res.status(201).json({ item });
 });
 
 exports.updatePlan = asyncHandler(async (req, res) => {
-  const existing = await req.prisma.membershipPlan.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId },
-  });
-  if (!existing) return res.status(404).json({ message: 'Plan not found' });
-
-  const data = {};
+  const item = await req.models.MembershipPlan.findById(req.params.id);
+  if (!item) return res.status(404).json({ message: 'Plan not found' });
   ['name', 'durationValue', 'durationUnit', 'price', 'description', 'status'].forEach((field) => {
-    if (req.body[field] !== undefined) {
-      data[field] =
-        field === 'durationValue' || field === 'price' ? Number(req.body[field]) : req.body[field];
-    }
+    if (req.body[field] !== undefined) item[field] = req.body[field];
   });
-
-  const item = await req.prisma.membershipPlan.update({
-    where: { id: existing.id },
-    data,
-  });
-  res.json({ item: toApi(item) });
+  await item.save();
+  res.json({ item });
 });
 
 exports.listMemberships = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req);
-  const where = { gymId: req.user.gymId, ...req.branchFilter };
-  if (req.query.memberId) where.memberId = req.query.memberId;
-  if (req.query.status) where.status = req.query.status;
+  const query = { ...req.branchFilter };
+  if (req.query.memberId) query.memberId = req.query.memberId;
+  if (req.query.status) query.status = req.query.status;
 
   const [items, total] = await Promise.all([
-    req.prisma.membership.findMany({
-      where,
-      include: {
-        member: { select: { id: true, name: true, memberCode: true, phone: true } },
-        branch: { select: { id: true, name: true } },
-        membershipPlan: {
-          select: { id: true, name: true, price: true, durationValue: true, durationUnit: true },
-        },
-        createdByTrainer: { select: { id: true, name: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-      skip,
-      take: limit,
-    }),
-    req.prisma.membership.count({ where }),
+    req.models.Membership.find(query)
+      .populate('memberId', 'name memberCode phone')
+      .populate('branchId', 'name')
+      .populate('membershipPlanId', 'name price durationValue durationUnit')
+      .populate('createdByTrainerId', 'name')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    req.models.Membership.countDocuments(query),
   ]);
-  res.json(paginated({ items: toApiList(items), total, page, limit }));
+  res.json(paginated({ items, total, page, limit }));
 });
 
 exports.createMembership = asyncHandler(async (req, res) => {
-  const gymId = req.user.gymId;
-  const member = await req.prisma.member.findFirst({
-    where: { id: req.body.memberId, gymId, ...req.branchFilter },
+  const member = await req.models.Member.findOne({
+    _id: req.body.memberId,
+    ...req.branchFilter,
   });
   if (!member) return res.status(404).json({ message: 'Member not found' });
 
-  const plan = await req.prisma.membershipPlan.findFirst({
-    where: { id: req.body.membershipPlanId, gymId },
-  });
+  const plan = await req.models.MembershipPlan.findById(req.body.membershipPlanId);
   if (!plan) return res.status(400).json({ message: 'Plan not found' });
 
   const startDate = new Date(req.body.startDate || Date.now());
@@ -96,30 +71,22 @@ exports.createMembership = asyncHandler(async (req, res) => {
   const createdByTrainerId =
     req.user.role === 'TRAINER' ? req.user.trainerId : req.body.createdByTrainerId || null;
 
-  const item = await req.prisma.membership.create({
-    data: {
-      gymId,
-      memberId: member.id,
-      branchId: member.branchId,
-      membershipPlanId: plan.id,
-      startDate,
-      expiryDate,
-      status,
-      createdByTrainerId,
-    },
+  const item = await req.models.Membership.create({
+    memberId: member._id,
+    branchId: member.branchId,
+    membershipPlanId: plan._id,
+    startDate,
+    expiryDate,
+    status,
+    createdByTrainerId,
   });
 
-  const updatedMember = await req.prisma.member.update({
-    where: { id: member.id },
-    data: {
-      membershipId: item.id,
-      joiningDate: startDate,
-      expiryDate,
-      status: status === 'expired' ? 'expired' : 'active',
-    },
-  });
+  member.membershipId = item._id;
+  member.joiningDate = startDate;
+  member.expiryDate = expiryDate;
+  member.status = status === 'expired' ? 'expired' : 'active';
+  await member.save();
+  await createMembershipPayment(req, { member, membership: item, plan });
 
-  await createMembershipPayment(req, { member: updatedMember, membership: item, plan });
-
-  res.status(201).json({ item: toApi(item) });
+  res.status(201).json({ item });
 });

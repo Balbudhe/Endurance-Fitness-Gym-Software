@@ -38,5 +38,11 @@ export const trainerPrimaryTabs = [
   { to: '/trainer/members', label: 'Members', icon: Users, match: (path) => path.startsWith('/trainer/members') || path.startsWith('/trainer/memberships') },
   { to: '/trainer/admissions/new', label: 'Admit', icon: UserPlus, match: (path) => path.includes('/admissions') },
   { to: '/trainer/attendance', label: 'Attendance', icon: ClipboardCheck, match: (path) => path.startsWith('/trainer/attendance') },
-  { to: '/trainer/profile', label: 'Profile', icon: Settings, match: (path) => path.startsWith('/trainer/profile') },
+  { to: '__more__', label: 'More', icon: MoreHorizontal, match: () => false },
+];
+
+export const trainerMoreLinks = [
+  { to: '/trainer/alerts/send', label: 'Send alert', icon: Bell },
+  { to: '/trainer/alerts/sent', label: 'Sent alerts', icon: MessageSquare },
+  { to: '/trainer/profile', label: 'Profile', icon: Settings },
 ];

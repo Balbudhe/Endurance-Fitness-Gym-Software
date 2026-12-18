@@ -1,5 +1,7 @@
 require('dotenv').config();
-const { connectDb, disconnectDb, getPrisma } = require('../config/prisma');
+const mongoose = require('mongoose');
+const { connectPlatform } = require('../config/platformDatabase');
+const Gym = require('../models/platform/Gym');
 const { addDays, startOfDay } = require('../utils/dates');
 const { toLocalMobile } = require('../services/smsService');
 const { isTextbeeConfigured, sendTextbeeSms } = require('../services/textbeeService');
@@ -13,7 +15,7 @@ const {
 // Usage:
 //   node scripts/sendTestReminders.js <phone> --email=you@gym.com
 //   node scripts/sendTestReminders.js <phone> [kinds] [name] [--channel=email|sms|both] [--email=you@gym.com]
-const DEFAULT_KINDS = ['before_3', 'before_2', 'before_1', 'on_expiry'];
+const DEFAULT_KINDS = ['before_3', 'before_2', 'on_expiry'];
 const GAP_MS = Number(process.env.TEST_REMINDER_GAP_MS || 5000);
 const CHANNELS = ['email', 'sms', 'both'];
 
@@ -54,9 +56,8 @@ const run = async () => {
     throw new Error('TextBee is not configured. Set TEXTBEE_API_KEY in backend/.env');
   }
 
-  await connectDb();
-  const prisma = getPrisma();
-  const gym = await prisma.gym.findFirst({ where: { status: 'active' } });
+  await connectPlatform();
+  const gym = await Gym().findOne({ status: 'active' }).lean();
   const gymName = gym?.name || 'Your Gym';
   const memberName = args.name || 'Test Member';
 
@@ -87,4 +88,4 @@ run()
     console.error('Test reminders failed:', error.message);
     process.exitCode = 1;
   })
-  .finally(() => disconnectDb().catch(() => {}));
+  .finally(() => mongoose.disconnect().catch(() => {}));

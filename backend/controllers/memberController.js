@@ -2,17 +2,10 @@ const asyncHandler = require('../utils/asyncHandler');
 const { parsePagination, paginated } = require('../utils/pagination');
 const { nextMemberCode } = require('../utils/codes');
 const { startOfDay, addDays } = require('../utils/dates');
-const {
-  expiryFilter,
-  calculateExpiry,
-  computeMembershipStatus,
-  daysExpired,
-  daysUntilExpiry,
-} = require('../services/membershipService');
+const { expiryFilter, calculateExpiry, computeMembershipStatus, daysExpired, daysUntilExpiry } = require('../services/membershipService');
 const { toPublicPath } = require('../config/cloudStorage');
 const { createMembershipPayment } = require('../services/paymentService');
 const { sendMembershipReminder } = require('../services/membershipReminderService');
-const { toApi, toApiList } = require('../utils/serialize');
 
 const digitsOnly = (value) => String(value || '').replace(/\D/g, '');
 
@@ -23,58 +16,37 @@ const toLocalMobile = (phone) => {
   return digits;
 };
 
-const memberInclude = {
-  branch: { select: { id: true, name: true, branchCode: true, city: true } },
-  createdByTrainer: { select: { id: true, name: true, branchId: true } },
-  assignedTrainer: { select: { id: true, name: true, branchId: true } },
-  membership: {
-    include: {
-      membershipPlan: {
-        select: { id: true, name: true, durationValue: true, durationUnit: true, price: true },
-      },
-    },
-  },
-};
-
-const findMemberByPhone = async (prisma, gymId, phone, excludeId = null) => {
+const phoneMatchFilter = (phone) => {
   const local = toLocalMobile(phone);
   if (!local || local.length < 10) return null;
-  const candidates = await prisma.member.findMany({
-    where: {
-      gymId,
-      ...(excludeId ? { NOT: { id: excludeId } } : {}),
-      phone: { contains: local.slice(-10) },
-    },
-    include: memberInclude,
-  });
-  return (
-    candidates.find((m) => toLocalMobile(m.phone).endsWith(local) || toLocalMobile(m.phone) === local) ||
-    null
-  );
+  const escaped = local.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return { phone: new RegExp(`${escaped}$`) };
 };
 
-const findMemberByEmail = async (prisma, gymId, email, excludeId = null) => {
+const findMemberByPhone = async (Member, phone, excludeId = null) => {
+  const filter = phoneMatchFilter(phone);
+  if (!filter) return null;
+  if (excludeId) filter._id = { $ne: excludeId };
+  return Member.findOne(filter).populate(populateMember).lean();
+};
+
+const findMemberByEmail = async (Member, email, excludeId = null) => {
   const normalized = String(email || '').trim().toLowerCase();
   if (!normalized) return null;
-  return prisma.member.findFirst({
-    where: {
-      gymId,
-      email: normalized,
-      ...(excludeId ? { NOT: { id: excludeId } } : {}),
-    },
-    include: memberInclude,
-  });
+  const filter = { email: normalized };
+  if (excludeId) filter._id = { $ne: excludeId };
+  return Member.findOne(filter).populate(populateMember).lean();
 };
 
 const assertUniqueContact = async (req, { phone, email, excludeId = null }) => {
   const [byPhone, byEmail] = await Promise.all([
-    phone ? findMemberByPhone(req.prisma, req.user.gymId, phone, excludeId) : null,
-    email ? findMemberByEmail(req.prisma, req.user.gymId, email, excludeId) : null,
+    phone ? findMemberByPhone(req.models.Member, phone, excludeId) : null,
+    email ? findMemberByEmail(req.models.Member, email, excludeId) : null,
   ]);
 
   if (byPhone || byEmail) {
     const same =
-      byPhone && byEmail && String(byPhone.id) === String(byEmail.id) ? byPhone : null;
+      byPhone && byEmail && String(byPhone._id) === String(byEmail._id) ? byPhone : null;
     const error = new Error(
       same
         ? `Member already exists (${same.memberCode} · ${same.name}). Do not add again.`
@@ -85,89 +57,50 @@ const assertUniqueContact = async (req, { phone, email, excludeId = null }) => {
             : `Email already used by ${byEmail.name} (${byEmail.memberCode}). Do not add again.`
     );
     error.status = 409;
-    error.payload = {
-      byPhone: byPhone ? toApi(byPhone) : null,
-      byEmail: byEmail ? toApi(byEmail) : null,
-    };
+    error.payload = { byPhone: byPhone || null, byEmail: byEmail || null };
     throw error;
   }
 };
 
+const populateMember = [
+  { path: 'branchId', select: 'name branchCode city' },
+  { path: 'createdByTrainerId', select: 'name branchId' },
+  { path: 'assignedTrainerId', select: 'name branchId' },
+  { path: 'membershipId', populate: { path: 'membershipPlanId', select: 'name durationValue durationUnit price' } },
+];
+
 const buildMemberQuery = (req) => {
-  const q = { gymId: req.user.gymId, ...req.branchFilter };
+  const q = { ...req.branchFilter };
   if (req.query.createdByTrainerId) q.createdByTrainerId = req.query.createdByTrainerId;
   if (req.query.assignedTrainerId) q.assignedTrainerId = req.query.assignedTrainerId;
   if (req.query.status === 'inactive') q.status = 'inactive';
   else if (req.query.status) {
     Object.assign(q, expiryFilter(req.query.status, req.query.expiringDays));
-    if (q.status && typeof q.status === 'object' && q.status.not) {
-      // keep prisma not filter
-    } else if (!q.status) {
-      q.status = { not: 'inactive' };
-    } else if (typeof q.status === 'string') {
-      // explicit status from expiryFilter active includes not inactive already
-    } else {
-      q.status = { not: 'inactive' };
-    }
+    q.status = q.status ? { ...q.status, $ne: 'inactive' } : { $ne: 'inactive' };
   }
   if (req.query.expiredSince) {
     const days = Number(req.query.expiredSince) || 0;
     const cutoff = startOfDay(addDays(new Date(), -days));
-    q.expiryDate = {
-      ...(typeof q.expiryDate === 'object' ? q.expiryDate : {}),
-      lte: cutoff,
-      lt: startOfDay(),
-    };
+    q.expiryDate = { ...(q.expiryDate || {}), $lte: cutoff, $lt: startOfDay() };
   }
   if (req.query.from || req.query.to) {
     q.joiningDate = {};
-    if (req.query.from) q.joiningDate.gte = new Date(req.query.from);
-    if (req.query.to) q.joiningDate.lte = new Date(req.query.to);
+    if (req.query.from) q.joiningDate.$gte = new Date(req.query.from);
+    if (req.query.to) q.joiningDate.$lte = new Date(req.query.to);
   }
-  const and = [];
   if (req.query.search) {
-    const term = String(req.query.search).trim();
-    const emailTerm = term.toLowerCase();
-    const phoneDigits = toLocalMobile(term);
-    const or = [
-      { name: { contains: term, mode: 'insensitive' } },
-      { email: { contains: emailTerm, mode: 'insensitive' } },
-      { memberCode: { contains: term, mode: 'insensitive' } },
-      { phone: { contains: term, mode: 'insensitive' } },
-    ];
-
-    // Match mobiles even when stored with +91 / spaces / dashes.
-    if (phoneDigits.length >= 5) {
-      or.push({ phone: { contains: phoneDigits } });
-      if (phoneDigits.length >= 10) {
-        or.push({ phone: { contains: phoneDigits.slice(-10) } });
-      }
-    }
-
-    // Multi-word names: require every word (e.g. "rahul sharma").
-    const nameWords = term.split(/\s+/).filter((w) => w.length >= 2);
-    if (nameWords.length > 1) {
-      or.push({
-        AND: nameWords.map((word) => ({
-          name: { contains: word, mode: 'insensitive' },
-        })),
-      });
-    }
-
-    and.push({ OR: or });
+    const regex = new RegExp(String(req.query.search).trim(), 'i');
+    q.$or = [{ name: regex }, { phone: regex }, { email: regex }, { memberCode: regex }];
   }
   if (req.query.healthIssue) {
     if (req.query.healthIssue === 'has') {
-      and.push({ healthIssue: { not: '' } });
+      q.healthIssue = { $exists: true, $nin: ['', null] };
     } else if (req.query.healthIssue === 'none') {
-      and.push({ OR: [{ healthIssue: '' }, { healthIssue: null }] });
+      q.healthIssue = { $in: ['', null] };
     } else {
-      and.push({
-        healthIssue: { contains: String(req.query.healthIssue).trim(), mode: 'insensitive' },
-      });
+      q.healthIssue = new RegExp(String(req.query.healthIssue).trim(), 'i');
     }
   }
-  if (and.length) q.AND = [...(q.AND || []), ...and];
   return q;
 };
 
@@ -181,22 +114,18 @@ const resolveAdmissionBranch = async (req) => {
     error.status = 400;
     throw error;
   }
-  const branch = await req.prisma.branch.findFirst({
-    where: { id: branchId, gymId: req.user.gymId },
-  });
+  const branch = await req.models.Branch.findById(branchId);
   if (!branch) {
     const error = new Error('Branch does not belong to this gym');
     error.status = 400;
     throw error;
   }
-  return branch.id;
+  return branch._id;
 };
 
 const assertSameBranchTrainer = async (req, trainerId, branchId) => {
   if (!trainerId) return null;
-  const trainer = await req.prisma.trainer.findFirst({
-    where: { id: trainerId, gymId: req.user.gymId },
-  });
+  const trainer = await req.models.Trainer.findById(trainerId);
   if (!trainer || String(trainer.branchId) !== String(branchId)) {
     const error = new Error('Assigned trainer must belong to the same branch');
     error.status = 400;
@@ -206,7 +135,6 @@ const assertSameBranchTrainer = async (req, trainerId, branchId) => {
 };
 
 const createAdmission = async (req) => {
-  const gymId = req.user.gymId;
   const branchId = await resolveAdmissionBranch(req);
   const createdByTrainerId =
     req.user.role === 'TRAINER' ? req.user.trainerId : req.body.createdByTrainerId || null;
@@ -234,9 +162,7 @@ const createAdmission = async (req) => {
 
   await assertUniqueContact(req, { phone: req.body.phone, email: req.body.email });
 
-  const plan = await req.prisma.membershipPlan.findFirst({
-    where: { id: req.body.membershipPlanId, gymId },
-  });
+  const plan = await req.models.MembershipPlan.findById(req.body.membershipPlanId);
   if (!plan || plan.status !== 'active') {
     const error = new Error('Membership plan not found');
     error.status = 400;
@@ -245,72 +171,56 @@ const createAdmission = async (req) => {
 
   const startDate = new Date(req.body.startDate);
   const expiryDate = req.body.expiryDate ? new Date(req.body.expiryDate) : calculateExpiry(startDate, plan);
-  const memberCode = await nextMemberCode(req.prisma, gymId);
+  const memberCode = await nextMemberCode(req.models.Member);
   const status = computeMembershipStatus(expiryDate);
 
-  const member = await req.prisma.member.create({
-    data: {
-      gymId,
-      memberCode,
-      branchId,
-      name: req.body.name,
-      phone: req.body.phone,
-      email: req.body.email ? String(req.body.email).toLowerCase() : null,
-      dateOfBirth: req.body.dateOfBirth ? new Date(req.body.dateOfBirth) : null,
-      gender: req.body.gender || '',
-      address: req.body.address || null,
-      emergencyContact: req.body.emergencyContact || null,
-      profilePhoto: req.file ? toPublicPath('members', req.file.filename) : req.body.profilePhoto || null,
-      createdByTrainerId,
-      assignedTrainerId,
-      joiningDate: startDate,
-      expiryDate,
-      status,
-      height: req.body.height || null,
-      weight: req.body.weight || null,
-      fitnessGoal: req.body.fitnessGoal || null,
-      healthIssue: req.body.healthIssue,
-      remarks: req.body.remarks || null,
-    },
+  const member = await req.models.Member.create({
+    memberCode,
+    branchId,
+    name: req.body.name,
+    phone: req.body.phone,
+    email: req.body.email,
+    dateOfBirth: req.body.dateOfBirth || null,
+    gender: req.body.gender || '',
+    address: req.body.address,
+    emergencyContact: req.body.emergencyContact,
+    profilePhoto: req.file ? toPublicPath('members', req.file.filename) : req.body.profilePhoto || null,
+    createdByTrainerId,
+    assignedTrainerId,
+    joiningDate: startDate,
+    expiryDate,
+    status,
+    height: req.body.height,
+    weight: req.body.weight,
+    fitnessGoal: req.body.fitnessGoal,
+    healthIssue: req.body.healthIssue,
+    remarks: req.body.remarks,
   });
 
-  const membership = await req.prisma.membership.create({
-    data: {
-      gymId,
-      memberId: member.id,
-      branchId,
-      membershipPlanId: plan.id,
-      startDate,
-      expiryDate,
-      status: status === 'expired' ? 'expired' : 'active',
-      createdByTrainerId,
-    },
+  const membership = await req.models.Membership.create({
+    memberId: member._id,
+    branchId,
+    membershipPlanId: plan._id,
+    startDate,
+    expiryDate,
+    status: status === 'expired' ? 'expired' : 'active',
+    createdByTrainerId,
   });
 
-  const updatedMember = await req.prisma.member.update({
-    where: { id: member.id },
-    data: { membershipId: membership.id },
+  member.membershipId = membership._id;
+  await member.save();
+  await createMembershipPayment(req, { member, membership, plan });
+
+  await req.models.AuditLog.create({
+    actorUserId: req.user.userId,
+    actorRole: req.user.role,
+    branchId,
+    action: 'ADMISSION_CREATE',
+    entity: 'Member',
+    entityId: member._id,
   });
 
-  await createMembershipPayment(req, { member: updatedMember, membership, plan });
-
-  await req.prisma.auditLog.create({
-    data: {
-      gymId,
-      actorUserId: req.user.userId,
-      actorRole: req.user.role,
-      branchId,
-      action: 'ADMISSION_CREATE',
-      entity: 'Member',
-      entityId: member.id,
-    },
-  });
-
-  const full = await req.prisma.member.findFirst({
-    where: { id: member.id, gymId },
-    include: memberInclude,
-  });
-  return toApi(full);
+  return req.models.Member.findById(member._id).populate(populateMember);
 };
 
 exports.lookupMember = asyncHandler(async (req, res) => {
@@ -322,14 +232,14 @@ exports.lookupMember = asyncHandler(async (req, res) => {
   }
 
   const [byPhone, byEmail] = await Promise.all([
-    phone ? findMemberByPhone(req.prisma, req.user.gymId, phone) : null,
-    email ? findMemberByEmail(req.prisma, req.user.gymId, email) : null,
+    phone ? findMemberByPhone(req.models.Member, phone) : null,
+    email ? findMemberByEmail(req.models.Member, email) : null,
   ]);
 
   const enrich = (item) =>
     item
       ? {
-          ...toApi(item),
+          ...item,
           membershipStatus:
             item.status === 'inactive' ? 'inactive' : computeMembershipStatus(item.expiryDate),
         }
@@ -343,20 +253,19 @@ exports.lookupMember = asyncHandler(async (req, res) => {
 
 exports.listMembers = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req);
-  const where = buildMemberQuery(req);
+  const query = buildMemberQuery(req);
   const [items, total] = await Promise.all([
-    req.prisma.member.findMany({
-      where,
-      include: memberInclude,
-      orderBy: { createdAt: 'desc' },
-      skip,
-      take: limit,
-    }),
-    req.prisma.member.count({ where }),
+    req.models.Member.find(query)
+      .populate(populateMember)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    req.models.Member.countDocuments(query),
   ]);
 
   const enriched = items.map((item) => ({
-    ...toApi(item),
+    ...item,
     membershipStatus:
       item.status === 'inactive' ? 'inactive' : computeMembershipStatus(item.expiryDate),
     daysExpired: daysExpired(item.expiryDate),
@@ -367,12 +276,12 @@ exports.listMembers = asyncHandler(async (req, res) => {
 });
 
 exports.getMember = asyncHandler(async (req, res) => {
-  const member = await req.prisma.member.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId, ...req.branchFilter },
-    include: memberInclude,
-  });
+  const member = await req.models.Member.findOne({
+    _id: req.params.id,
+    ...req.branchFilter,
+  }).populate(populateMember);
   if (!member) return res.status(404).json({ message: 'Member not found' });
-  res.json({ item: toApi(member) });
+  res.json({ item: member });
 });
 
 exports.createMember = asyncHandler(async (req, res) => {
@@ -381,12 +290,12 @@ exports.createMember = asyncHandler(async (req, res) => {
 });
 
 exports.updateMember = asyncHandler(async (req, res) => {
-  const where =
+  const memberQuery =
     req.user.role === 'OWNER'
-      ? { id: req.params.id, gymId: req.user.gymId }
-      : { id: req.params.id, gymId: req.user.gymId, ...req.branchFilter };
+      ? { _id: req.params.id }
+      : { _id: req.params.id, ...req.branchFilter };
 
-  const member = await req.prisma.member.findFirst({ where });
+  const member = await req.models.Member.findOne(memberQuery);
   if (!member) return res.status(404).json({ message: 'Member not found' });
 
   if (req.user.role === 'TRAINER') {
@@ -394,14 +303,12 @@ exports.updateMember = asyncHandler(async (req, res) => {
     delete req.body.createdByTrainerId;
   }
 
-  const data = {};
-
   if (req.body.assignedTrainerId !== undefined) {
     if (req.body.assignedTrainerId) {
       await assertSameBranchTrainer(req, req.body.assignedTrainerId, member.branchId);
-      data.assignedTrainerId = req.body.assignedTrainerId;
+      member.assignedTrainerId = req.body.assignedTrainerId;
     } else {
-      data.assignedTrainerId = null;
+      member.assignedTrainerId = null;
     }
   }
 
@@ -410,7 +317,7 @@ exports.updateMember = asyncHandler(async (req, res) => {
   await assertUniqueContact(req, {
     phone: nextPhone,
     email: nextEmail,
-    excludeId: member.id,
+    excludeId: member._id,
   });
 
   const allowed = [
@@ -429,49 +336,35 @@ exports.updateMember = asyncHandler(async (req, res) => {
     'status',
   ];
   allowed.forEach((field) => {
-    if (req.body[field] !== undefined) {
-      if (field === 'dateOfBirth') {
-        data[field] = req.body[field] ? new Date(req.body[field]) : null;
-      } else if (field === 'email') {
-        data[field] = req.body[field] ? String(req.body[field]).toLowerCase() : null;
-      } else {
-        data[field] = req.body[field];
-      }
-    }
+    if (req.body[field] !== undefined) member[field] = req.body[field];
   });
   if (req.body.status === 'active') {
-    data.status = computeMembershipStatus(member.expiryDate);
+    member.status = computeMembershipStatus(member.expiryDate);
   }
-  if (req.file) data.profilePhoto = toPublicPath('members', req.file.filename);
+  if (req.file) member.profilePhoto = toPublicPath('members', req.file.filename);
 
-  await req.prisma.member.update({ where: { id: member.id }, data });
-  const item = await req.prisma.member.findFirst({
-    where: { id: member.id },
-    include: memberInclude,
-  });
-  res.json({ item: toApi(item) });
+  await member.save();
+  const item = await req.models.Member.findById(member._id).populate(populateMember);
+  res.json({ item });
 });
 
 exports.assignTrainer = asyncHandler(async (req, res) => {
-  const member = await req.prisma.member.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId, ...req.branchFilter },
+  const member = await req.models.Member.findOne({
+    _id: req.params.id,
+    ...req.branchFilter,
   });
   if (!member) return res.status(404).json({ message: 'Member not found' });
   await assertSameBranchTrainer(req, req.body.assignedTrainerId, member.branchId);
-  await req.prisma.member.update({
-    where: { id: member.id },
-    data: { assignedTrainerId: req.body.assignedTrainerId || null },
-  });
-  const item = await req.prisma.member.findFirst({
-    where: { id: member.id },
-    include: memberInclude,
-  });
-  res.json({ item: toApi(item) });
+  member.assignedTrainerId = req.body.assignedTrainerId;
+  await member.save();
+  const item = await req.models.Member.findById(member._id).populate(populateMember);
+  res.json({ item });
 });
 
 exports.sendReminder = asyncHandler(async (req, res) => {
-  const member = await req.prisma.member.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId, ...req.branchFilter },
+  const member = await req.models.Member.findOne({
+    _id: req.params.id,
+    ...req.branchFilter,
   });
   if (!member) return res.status(404).json({ message: 'Member not found' });
 
@@ -498,19 +391,15 @@ exports.sendReminder = asyncHandler(async (req, res) => {
     force: true,
     source: 'manual',
     triggeredByUserId: req.user.userId,
-    prisma: req.prisma,
   });
 
-  await req.prisma.auditLog.create({
-    data: {
-      gymId: req.user.gymId,
-      actorUserId: req.user.userId,
-      actorRole: req.user.role,
-      branchId: member.branchId,
-      action: 'MEMBER_REMINDER_SEND',
-      entity: 'Member',
-      entityId: member.id,
-    },
+  await req.models.AuditLog.create({
+    actorUserId: req.user.userId,
+    actorRole: req.user.role,
+    branchId: member.branchId,
+    action: 'MEMBER_REMINDER_SEND',
+    entity: 'Member',
+    entityId: member._id,
   });
 
   const parts = [...(result.details || [])];
@@ -518,7 +407,7 @@ exports.sendReminder = asyncHandler(async (req, res) => {
   if (result.hints?.length) parts.push(result.hints.join('. '));
 
   res.json({
-    item: toApi(member),
+    item: member,
     result,
     message: parts.join('. ') || 'Reminder processed',
   });
@@ -527,4 +416,4 @@ exports.sendReminder = asyncHandler(async (req, res) => {
 exports.createAdmission = createAdmission;
 
 module.exports.buildMemberQuery = buildMemberQuery;
-module.exports.memberInclude = memberInclude;
+module.exports.populateMember = populateMember;

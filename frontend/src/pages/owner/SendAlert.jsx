@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bell, Check, Loader2 } from 'lucide-react';
+import { Bell, Check, ChevronDown, Loader2, Users } from 'lucide-react';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useBranch } from '../../context/BranchContext';
 import { useToast } from '../../context/ToastContext';
 import Skeleton from '../../components/common/Skeleton';
+import WhatsAppQueue from '../../components/alerts/WhatsAppQueue';
 import { cn, formatDate, initials } from '../../utils/format';
 
 const statusTone = (status, daysLeft) => {
@@ -29,6 +30,11 @@ export default function SendAlert() {
   const [selectedIds, setSelectedIds] = useState([]);
   const [templateKey, setTemplateKey] = useState('renewal_reminder');
   const [customMessage, setCustomMessage] = useState('');
+  const [whatsappQueue, setWhatsappQueue] = useState([]);
+  const [whatsappAutoSent, setWhatsappAutoSent] = useState(0);
+  const [showWhatsappStep, setShowWhatsappStep] = useState(false);
+  const [audienceOpen, setAudienceOpen] = useState(false);
+  const audienceRef = useRef(null);
 
   useEffect(() => {
     const loadMeta = async () => {
@@ -52,6 +58,22 @@ export default function SendAlert() {
     };
     loadMeta();
   }, [selectedBranch]);
+
+  useEffect(() => {
+    if (!audienceOpen) return undefined;
+    const onPointer = (event) => {
+      if (!audienceRef.current?.contains(event.target)) setAudienceOpen(false);
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') setAudienceOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [audienceOpen]);
 
   useEffect(() => {
     const loadMembers = async () => {
@@ -80,6 +102,20 @@ export default function SendAlert() {
     [templates, templateKey]
   );
 
+  const selectedAudience = useMemo(
+    () => audiences.find((a) => a.key === audienceKey) || audiences[0],
+    [audiences, audienceKey]
+  );
+
+  const audienceCountLabel = useMemo(() => {
+    if (!selectedAudience) return '';
+    if (selectedAudience.key === 'all_pickable') {
+      return `${selectedIds.length} picked`;
+    }
+    const count = selectedAudience.count ?? 0;
+    return `${count} member${count === 1 ? '' : 's'}`;
+  }, [selectedAudience, selectedIds.length]);
+
   const preview = useMemo(() => {
     const sample = members.find((m) => selectedIds.includes(m._id || m.id)) || members[0];
     const firstName = (sample?.name || 'Member').split(/\s+/)[0];
@@ -104,6 +140,14 @@ export default function SendAlert() {
     }
   };
 
+  const sentPath = user?.role === 'TRAINER' ? '/trainer/alerts/sent' : '/owner/alerts/sent';
+
+  const finishWhatsapp = () => {
+    setShowWhatsappStep(false);
+    setWhatsappQueue([]);
+    navigate(sentPath);
+  };
+
   const handleSend = async () => {
     if (!selectedIds.length) {
       toast.push('Select at least one member', 'error');
@@ -117,11 +161,22 @@ export default function SendAlert() {
         templateKey,
         customMessage: customMessage || undefined,
       });
+      const queue = data.whatsappQueue || [];
+      const autoSent = data.whatsappAutoSent || 0;
       toast.push(
-        `Sent to ${data.sentCount} · delivered ${data.deliveredCount} · failed ${data.failedCount}`,
-        data.failedCount && !data.deliveredCount ? 'error' : 'success'
+        `Email/SMS: ${data.deliveredCount || 0} delivered · ${data.failedCount || 0} failed` +
+          (autoSent ? ` · WhatsApp auto ${autoSent}` : '') +
+          (queue.length ? ` · ${queue.length} WhatsApp chats ready` : ''),
+        data.failedCount && !data.deliveredCount && !queue.length ? 'error' : 'success'
       );
-      navigate('/owner/alerts/sent');
+      if (queue.length) {
+        setWhatsappQueue(queue);
+        setWhatsappAutoSent(autoSent);
+        setShowWhatsappStep(true);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        navigate(sentPath);
+      }
     } catch (error) {
       toast.push(error.response?.data?.message || 'Could not send alert', 'error');
     } finally {
@@ -137,6 +192,29 @@ export default function SendAlert() {
     );
   }
 
+  if (showWhatsappStep) {
+    return (
+      <div className="mx-auto max-w-3xl">
+        <div className="mb-6">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--text-muted)]">
+            Alerts / WhatsApp
+          </p>
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-[var(--text-primary)] sm:text-3xl">
+            Send on WhatsApp
+          </h1>
+          <p className="mt-1 text-sm text-[var(--text-muted)]">
+            Open each chat — the message is already filled. Tap Send in WhatsApp.
+          </p>
+        </div>
+        <WhatsAppQueue
+          items={whatsappQueue}
+          autoSentCount={whatsappAutoSent}
+          onDone={finishWhatsapp}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-3xl">
       <div className="mb-6">
@@ -147,39 +225,119 @@ export default function SendAlert() {
           Send an alert
         </h1>
         <p className="mt-1 text-sm text-[var(--text-muted)]">
-          Reminders, renewals and notices to your members via email &amp; SMS.
+          Sends email (and SMS if configured), then opens WhatsApp with the message ready to send.
         </p>
       </div>
 
       <section className="rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm">
-        <h2 className="text-sm font-semibold text-[var(--text-primary)]">Who gets it</h2>
-        <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-          Choose an audience, then refine the checklist below.
-        </p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {audiences.map((a) => {
-            const active = audienceKey === a.key;
-            return (
-              <button
-                key={a.key}
-                type="button"
-                onClick={() => setAudienceKey(a.key)}
-                className={cn(
-                  'rounded-xl border px-4 py-3 text-left transition',
-                  active
-                    ? 'border-brand-400/60 bg-brand-500/10 ring-1 ring-brand-400/30'
-                    : 'border-[var(--surface-border)] bg-[var(--surface-elevated)] hover:border-brand-300/40'
-                )}
-              >
-                <p className="text-sm font-medium text-[var(--text-primary)]">{a.label}</p>
-                <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  {a.key === 'all_pickable'
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-500/15 text-brand-600 dark:text-brand-400">
+            <Users size={18} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">Who gets it</h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              Pick an audience, then refine the member list below.
+            </p>
+          </div>
+        </div>
+
+        <div className="relative mt-4" ref={audienceRef}>
+          <button
+            type="button"
+            onClick={() => setAudienceOpen((open) => !open)}
+            aria-haspopup="listbox"
+            aria-expanded={audienceOpen}
+            className={cn(
+              'flex w-full items-center gap-3 rounded-2xl border px-4 py-3.5 text-left transition',
+              audienceOpen
+                ? 'border-brand-500 bg-[var(--surface-elevated)] ring-2 ring-brand-500/20'
+                : 'border-[var(--surface-border)] bg-[var(--surface-elevated)] hover:border-brand-400/40'
+            )}
+          >
+            <span className="min-w-0 flex-1">
+              <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
+                Audience
+              </span>
+              <span className="mt-1 block truncate text-sm font-semibold text-[var(--text-primary)]">
+                {selectedAudience?.label || 'Select audience'}
+              </span>
+              <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
+                {audienceCountLabel}
+                {selectedAudience?.description ? ` · ${selectedAudience.description}` : ''}
+              </span>
+            </span>
+            <ChevronDown
+              size={18}
+              className={cn(
+                'shrink-0 text-[var(--text-muted)] transition',
+                audienceOpen && 'rotate-180 text-brand-600 dark:text-brand-400'
+              )}
+            />
+          </button>
+
+          <div
+            className={cn(
+              'absolute left-0 right-0 z-30 mt-2 origin-top overflow-hidden rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] shadow-xl transition',
+              audienceOpen
+                ? 'pointer-events-auto scale-100 opacity-100'
+                : 'pointer-events-none scale-95 opacity-0'
+            )}
+            role="listbox"
+            aria-hidden={!audienceOpen}
+          >
+            <div className="max-h-72 overflow-y-auto p-1.5">
+              {audiences.map((a) => {
+                const active = audienceKey === a.key;
+                const countLabel =
+                  a.key === 'all_pickable'
                     ? `${selectedIds.length} picked`
-                    : `${a.count} member${a.count === 1 ? '' : 's'}`}
-                </p>
-              </button>
-            );
-          })}
+                    : `${a.count ?? 0} member${a.count === 1 ? '' : 's'}`;
+                return (
+                  <button
+                    key={a.key}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onClick={() => {
+                      setAudienceKey(a.key);
+                      setAudienceOpen(false);
+                    }}
+                    className={cn(
+                      'flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left transition',
+                      active
+                        ? 'bg-brand-500/15 text-[var(--text-primary)]'
+                        : 'text-[var(--text-primary)] hover:bg-[var(--surface-hover)]'
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border',
+                        active
+                          ? 'border-brand-500 bg-brand-500 text-white'
+                          : 'border-[var(--surface-border)]'
+                      )}
+                    >
+                      {active ? <Check size={12} strokeWidth={3} /> : null}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate text-sm font-semibold">{a.label}</span>
+                        <span className="shrink-0 text-[11px] font-medium text-[var(--text-muted)]">
+                          {countLabel}
+                        </span>
+                      </span>
+                      {a.description ? (
+                        <span className="mt-0.5 block text-xs leading-relaxed text-[var(--text-muted)]">
+                          {a.description}
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -286,7 +444,7 @@ export default function SendAlert() {
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <Link
-          to="/owner/alerts/sent"
+          to={sentPath}
           className="text-sm font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
         >
           View sent alerts
@@ -298,7 +456,7 @@ export default function SendAlert() {
           className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-500 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-400 disabled:opacity-50"
         >
           {sending ? <Loader2 size={16} className="animate-spin" /> : <Bell size={16} />}
-          Send to {selectedIds.length}
+          Send email + WhatsApp ({selectedIds.length})
         </button>
       </div>
     </div>

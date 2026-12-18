@@ -6,13 +6,17 @@ const { requireRole } = require('../middleware/roleMiddleware');
 const controller = require('../controllers/alertController');
 
 const router = express.Router();
-router.use(auth, tenant, branchScope, requireRole('OWNER'));
+router.use(auth, tenant, branchScope);
 
-router.get('/audiences', controller.listAudiences);
-router.get('/members', controller.listMembers);
-router.get('/templates', controller.listTemplates);
-router.post('/send', controller.sendAlert);
-router.get('/campaigns', controller.listCampaigns);
-router.get('/campaigns/:id', controller.getCampaign);
+router.get('/audiences', requireRole('OWNER', 'TRAINER'), controller.listAudiences);
+router.get('/members', requireRole('OWNER', 'TRAINER'), controller.listMembers);
+router.get('/templates', requireRole('OWNER', 'TRAINER'), controller.listTemplates);
+router.post('/send', requireRole('OWNER', 'TRAINER'), controller.sendAlert);
+router.get('/campaigns', requireRole('OWNER', 'TRAINER'), controller.listCampaigns);
+router.get('/campaigns/:id', requireRole('OWNER', 'TRAINER'), controller.getCampaign);
+
+router.get('/notifications', requireRole('OWNER'), controller.listNotifications);
+router.patch('/notifications/read-all', requireRole('OWNER'), controller.markAllNotificationsRead);
+router.patch('/notifications/:id/read', requireRole('OWNER'), controller.markNotificationRead);
 
 module.exports = router;

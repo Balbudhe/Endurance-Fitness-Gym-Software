@@ -24,6 +24,42 @@ export default function BranchDetail() {
   return (
     <div>
       <PageHeader title={item.name} subtitle={`${item.city || ''} ${item.branchCode || ''}`} />
+      <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600 shadow-sm">
+        <p className="font-medium text-slate-900">Check-in geofence</p>
+        {item.location?.lat != null ? (
+          <div className="mt-1">
+            <p>
+              GPS {Number(item.location.lat).toFixed(5)}, {Number(item.location.lng).toFixed(5)}
+              {' · '}
+              radius {item.geofenceMeters || 200}m
+              {item.location.address ? ` · ${item.location.address}` : ''}
+            </p>
+            {item.location.mapsUrl ? (
+              <a
+                href={item.location.mapsUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-1 inline-block text-sm font-medium text-brand-700 underline"
+              >
+                Open in Google Maps
+              </a>
+            ) : (
+              <a
+                href={`https://www.google.com/maps?q=${item.location.lat},${item.location.lng}`}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-1 inline-block text-sm font-medium text-brand-700 underline"
+              >
+                Open in Google Maps
+              </a>
+            )}
+          </div>
+        ) : (
+          <p className="mt-1 text-amber-700">
+            No GPS set yet. Edit the branch and use current location or a Google Maps link.
+          </p>
+        )}
+      </div>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <StatCard label="Total Members" value={counts.members} />
         <StatCard label="Active Members" value={counts.activeMembers} />

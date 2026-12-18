@@ -1,5 +1,5 @@
 import { Clock } from 'lucide-react';
-import { BATCH_OPTIONS } from '../../utils/batches';
+import { BATCH_OPTIONS, HALF_HOUR_OPTIONS, snapToHalfHour } from '../../utils/batches';
 import { cn } from '../../utils/format';
 
 export default function BatchTimingPicker({ value, onChange, error }) {
@@ -24,12 +24,14 @@ export default function BatchTimingPicker({ value, onChange, error }) {
         Batch timing
       </div>
       <p className="mb-3 text-xs text-slate-500">
-        Select morning, afternoon, and/or evening. A trainer can take one batch or several — set the time for each selected batch.
+        Select morning, afternoon, and/or evening. Times are in 30-minute steps only.
       </p>
       <div className="space-y-3">
         {BATCH_OPTIONS.map((batch) => {
           const current = value[batch.id];
           const selected = current?.selected;
+          const startTime = snapToHalfHour(current?.startTime) || batch.defaultStart;
+          const endTime = snapToHalfHour(current?.endTime) || batch.defaultEnd;
           return (
             <div
               key={batch.id}
@@ -51,19 +53,29 @@ export default function BatchTimingPicker({ value, onChange, error }) {
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   <label className="block text-sm">
                     <span className="mb-1 block font-medium text-slate-700">Start time</span>
-                    <input
-                      type="time"
-                      value={current.startTime}
+                    <select
+                      value={startTime}
                       onChange={(e) => updateTime(batch.id, 'startTime', e.target.value)}
-                    />
+                    >
+                      {HALF_HOUR_OPTIONS.map((option) => (
+                        <option key={`start-${batch.id}-${option.value}`} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
                   </label>
                   <label className="block text-sm">
                     <span className="mb-1 block font-medium text-slate-700">End time</span>
-                    <input
-                      type="time"
-                      value={current.endTime}
+                    <select
+                      value={endTime}
                       onChange={(e) => updateTime(batch.id, 'endTime', e.target.value)}
-                    />
+                    >
+                      {HALF_HOUR_OPTIONS.map((option) => (
+                        <option key={`end-${batch.id}-${option.value}`} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
                   </label>
                 </div>
               ) : null}

@@ -5,6 +5,7 @@ import { useBranch } from '../../context/BranchContext';
 import { useToast } from '../../context/ToastContext';
 import { useTrainerShift } from '../../context/TrainerShiftContext';
 import ThemeToggle from '../common/ThemeToggle';
+import OwnerNotificationBell from './OwnerNotificationBell';
 import { initials } from '../../utils/format';
 import { haptic } from '../../utils/haptics';
 
@@ -104,6 +105,7 @@ export default function Header({ onMenu, mobileApp = false }) {
 
         <div className="flex shrink-0 items-center gap-2">
           <ThemeToggle />
+          {isOwner ? <OwnerNotificationBell /> : null}
 
           {isOwner ? (
             <label className="hidden max-w-[200px] items-center gap-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-3 py-2 text-sm sm:flex">

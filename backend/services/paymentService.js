@@ -33,43 +33,36 @@ const assertPaymentInput = (req, planPrice = 0) => {
 const createMembershipPayment = async (req, { member, membership, plan }) => {
   const payload = assertPaymentInput(req, plan?.price || 0);
   if (!payload) return null;
-  const prisma = req.prisma;
-  const memberId = member.id || member._id;
-  const membershipId = membership?.id || membership?._id || member.membershipId || null;
-  const branchId = typeof member.branchId === 'object' ? member.branchId.id || member.branchId._id : member.branchId;
-
-  return prisma.membershipPayment.create({
-    data: {
-      gymId: req.user.gymId,
-      memberId: String(memberId),
-      membershipId: membershipId ? String(membershipId) : null,
-      branchId: String(branchId),
-      method: payload.method,
-      amount: payload.amount,
-      reference: payload.reference,
-      notes: payload.notes,
-      paidAt: payload.paidAt,
-      recordedByUserId: req.user.userId,
-      recordedByRole: req.user.role,
-      createdByTrainerId: req.user.role === 'TRAINER' ? req.user.trainerId : null,
-    },
+  return req.models.MembershipPayment.create({
+    memberId: member._id,
+    membershipId: membership?._id || member.membershipId || null,
+    branchId: member.branchId,
+    method: payload.method,
+    amount: payload.amount,
+    reference: payload.reference,
+    notes: payload.notes,
+    paidAt: payload.paidAt,
+    recordedByUserId: req.user.userId,
+    recordedByRole: req.user.role,
+    createdByTrainerId: req.user.role === 'TRAINER' ? req.user.trainerId : null,
   });
 };
 
 const collectedByLabel = (payment) => {
   if (payment?.recordedByRole === 'TRAINER') {
     const trainer = payment.createdByTrainerId;
-    return (typeof trainer === 'object' && trainer?.name) || 'Trainer';
+    return trainer?.name || 'Trainer';
   }
   return 'Admin';
 };
 
 const withCollector = (payment) => {
   if (!payment) return payment;
+  const item = typeof payment.toObject === 'function' ? payment.toObject() : payment;
   return {
-    ...payment,
-    collectedBy: collectedByLabel(payment),
-    paymentType: payment.method === 'online' ? 'Online' : 'Cash',
+    ...item,
+    collectedBy: collectedByLabel(item),
+    paymentType: item.method === 'online' ? 'Online' : 'Cash',
   };
 };
 

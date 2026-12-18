@@ -1,24 +1,22 @@
 const asyncHandler = require('../utils/asyncHandler');
 const { parsePagination, paginated } = require('../utils/pagination');
-const { buildMemberQuery, createAdmission, memberInclude } = require('./memberController');
-const { toApiList } = require('../utils/serialize');
+const { buildMemberQuery, createAdmission, populateMember } = require('./memberController');
 
 exports.listAdmissions = asyncHandler(async (req, res) => {
   const { page, limit, skip } = parsePagination(req);
-  const where = buildMemberQuery(req);
+  const query = buildMemberQuery(req);
 
   const [items, total] = await Promise.all([
-    req.prisma.member.findMany({
-      where,
-      include: memberInclude,
-      orderBy: { createdAt: 'desc' },
-      skip,
-      take: limit,
-    }),
-    req.prisma.member.count({ where }),
+    req.models.Member.find(query)
+      .populate(populateMember)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean(),
+    req.models.Member.countDocuments(query),
   ]);
 
-  res.json(paginated({ items: toApiList(items), total, page, limit }));
+  res.json(paginated({ items, total, page, limit }));
 });
 
 exports.createAdmission = asyncHandler(async (req, res) => {

@@ -7,7 +7,6 @@ const {
   buildReminderContent,
   wrapHtml,
 } = require('./membershipReminderMessages');
-const { getPrisma } = require('../config/prisma');
 
 const kindForOffset = Object.fromEntries(
   Object.entries(REMINDER_KINDS).map(([kind, offset]) => [String(offset), kind])
@@ -23,13 +22,7 @@ const resolveReminderKind = (expiryDate) => {
 };
 
 const alreadySent = (member, kind, key) =>
-  (member.reminderLog || []).some(
-    (entry) =>
-      entry.kind === kind &&
-      entry.expiryKey === key &&
-      // Only treat as sent when at least one channel succeeded (allows auto retry).
-      (entry.emailSent || entry.smsSent || entry.whatsappSent)
-  );
+  (member.reminderLog || []).some((entry) => entry.kind === kind && entry.expiryKey === key);
 
 const sendMembershipReminder = async ({
   member,
@@ -37,7 +30,6 @@ const sendMembershipReminder = async ({
   force = false,
   source = 'auto',
   triggeredByUserId = null,
-  prisma: prismaClient = null,
 }) => {
   if (!member) {
     const error = new Error('Member not found');
@@ -121,34 +113,24 @@ const sendMembershipReminder = async ({
     problems.push('Member has no phone');
   }
 
-  if (!emailSent && !smsSent) {
+  if (force && !emailSent && !smsSent) {
     const error = new Error(problems.join(' · ') || 'Could not send reminder');
     error.status = 503;
-    // Auto job should retry next run; do not write a failed log entry.
-    if (!force) {
-      error.retryable = true;
-    }
     throw error;
   }
 
-  const entry = {
+  member.reminderLog = member.reminderLog || [];
+  member.reminderLog.push({
     kind,
     expiryKey: key,
-    sentAt: new Date().toISOString(),
+    sentAt: new Date(),
     emailSent,
     smsSent,
     whatsappSent: false,
     source,
-    triggeredByUserId: triggeredByUserId || null,
-  };
-  const reminderLog = [...(Array.isArray(member.reminderLog) ? member.reminderLog : []), entry];
-  const prisma = prismaClient || getPrisma();
-  const memberId = member.id || member._id;
-  await prisma.member.update({
-    where: { id: String(memberId) },
-    data: { reminderLog },
+    triggeredByUserId: triggeredByUserId || undefined,
   });
-  member.reminderLog = reminderLog;
+  await member.save();
 
   const hints = [];
   if (emailSent) hints.push('Check the member inbox and Spam/Promotions folders');

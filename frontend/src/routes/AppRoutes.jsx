@@ -44,6 +44,7 @@ export default function AppRoutes() {
       <Route path="/signup" element={<Signup />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/reset-password/:token" element={<ResetPassword />} />
 
       <Route path="/owner" element={<OwnerLayout />}>
         <Route path="dashboard" element={<OwnerDashboard />} />
@@ -78,6 +79,8 @@ export default function AppRoutes() {
         <Route path="memberships/expiring" element={<MyMembers status="expiring" />} />
         <Route path="memberships/expired" element={<MyMembers status="expired" />} />
         <Route path="attendance" element={<TrainerAttendancePage />} />
+        <Route path="alerts/send" element={<SendAlert />} />
+        <Route path="alerts/sent" element={<SentAlerts />} />
         <Route path="profile" element={<TrainerProfile />} />
       </Route>
 

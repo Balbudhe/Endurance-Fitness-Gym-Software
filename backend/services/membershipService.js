@@ -1,4 +1,4 @@
-const { startOfDay, startOfIstDay, addDays, addDuration } = require('../utils/dates');
+const { startOfDay, addDays, addDuration } = require('../utils/dates');
 
 const computeMembershipStatus = (expiryDate) => {
   if (!expiryDate) return 'inactive';
@@ -16,23 +16,22 @@ const isExpiringSoon = (expiryDate, days = 7) => {
   return expiry <= startOfDay(addDays(today, Number(days) || 7));
 };
 
-/** Prisma-compatible member filter fragments for membership status windows. */
 const expiryFilter = (status, expiringDays) => {
   const today = startOfDay(new Date());
   if (status === 'expired') {
-    return { expiryDate: { lt: today } };
+    return { expiryDate: { $lt: today } };
   }
   if (status === 'expiring') {
     const days = Number(expiringDays) || 7;
     return {
       expiryDate: {
-        gte: today,
-        lte: startOfDay(addDays(today, days)),
+        $gte: today,
+        $lte: startOfDay(addDays(today, days)),
       },
     };
   }
   if (status === 'active') {
-    return { expiryDate: { gte: today }, status: { not: 'inactive' } };
+    return { expiryDate: { $gte: today }, status: { $ne: 'inactive' } };
   }
   return {};
 };
@@ -57,10 +56,9 @@ const daysExpired = (expiryDate) => {
 
 const daysUntilExpiry = (expiryDate) => {
   if (!expiryDate) return null;
-  // Use IST calendar days so reminder offsets match REMINDER_HOUR_IST scheduling.
-  const today = startOfIstDay(new Date());
-  const expiry = startOfIstDay(expiryDate);
-  return Math.round((expiry - today) / 86400000);
+  const today = startOfDay(new Date());
+  const expiry = startOfDay(expiryDate);
+  return Math.ceil((expiry - today) / 86400000);
 };
 
 module.exports = {

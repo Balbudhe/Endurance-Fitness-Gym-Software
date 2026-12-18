@@ -34,7 +34,7 @@ export default function Signup() {
   return (
     <AuthShell
       title="Create your gym"
-      subtitle="We will set up a private database for your gym."
+      subtitle="Set up a gym with multiple branches."
       footer={
         <>
           Already registered?{' '}

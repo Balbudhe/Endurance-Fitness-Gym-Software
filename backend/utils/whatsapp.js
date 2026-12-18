@@ -1,0 +1,74 @@
+const digitsOnly = (value = '') => String(value || '').replace(/\D/g, '');
+
+/** Normalize to international digits without + (default India 91 for 10-digit mobiles). */
+const toWhatsAppNumber = (phone, defaultCountry = '91') => {
+  let digits = digitsOnly(phone);
+  if (!digits) return null;
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (digits.length === 10) digits = `${defaultCountry}${digits}`;
+  if (digits.length === 11 && digits.startsWith('0')) {
+    digits = `${defaultCountry}${digits.slice(1)}`;
+  }
+  if (digits.length < 10 || digits.length > 15) return null;
+  return digits;
+};
+
+const buildWhatsAppUrl = (phone, message = '') => {
+  const number = toWhatsAppNumber(phone);
+  if (!number) return null;
+  const text = String(message || '').trim();
+  const base = `https://wa.me/${number}`;
+  return text ? `${base}?text=${encodeURIComponent(text)}` : base;
+};
+
+const isWhatsAppApiConfigured = () =>
+  Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
+
+/**
+ * Optional WhatsApp Cloud API text send.
+ * Often fails for cold outreach without an approved template — callers should fall back to wa.me.
+ */
+const sendWhatsAppApiMessage = async ({ to, message }) => {
+  if (!isWhatsAppApiConfigured()) {
+    return { sent: false, reason: 'not_configured' };
+  }
+  const number = toWhatsAppNumber(to);
+  if (!number) return { sent: false, reason: 'invalid_phone' };
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+  const url = `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`;
+
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: number,
+        type: 'text',
+        text: { preview_url: false, body: String(message || '').slice(0, 4096) },
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return {
+        sent: false,
+        reason: data?.error?.message || `whatsapp_api_${response.status}`,
+      };
+    }
+    return { sent: true, reason: null, id: data?.messages?.[0]?.id || null };
+  } catch (error) {
+    return { sent: false, reason: error.message || 'whatsapp_api_failed' };
+  }
+};
+
+module.exports = {
+  digitsOnly,
+  toWhatsAppNumber,
+  buildWhatsAppUrl,
+  isWhatsAppApiConfigured,
+  sendWhatsAppApiMessage,
+};

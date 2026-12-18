@@ -1,15 +1,17 @@
 /**
- * Import Students from ../../database.db into Postgres members.
+ * Import Students from ../../database.db into MongoDB members.
  * Skip only when BOTH name and phone already exist (case-insensitive name, digit phone).
  */
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const Database = require('better-sqlite3');
-const { PrismaClient } = require('@prisma/client');
+const { connectPlatform, disconnectPlatform } = require('../config/platformDatabase');
+const { getGymConnection, closeAllGymConnections } = require('../config/databaseManager');
+const { registerGymModels } = require('../models/gym');
+const Gym = require('../models/platform/Gym');
+const { runWithGym } = require('../utils/gymContext');
 const { ensureDir, uploadRoot, toPublicPath } = require('../config/cloudStorage');
-
-const prisma = new PrismaClient();
 const sqlitePath = path.resolve(__dirname, '../../database.db');
 
 const digitsOnly = (value) => String(value || '').replace(/\D/g, '');
@@ -121,24 +123,23 @@ async function main() {
     throw new Error(`SQLite file not found: ${sqlitePath}`);
   }
 
-  const gym = await prisma.gym.findFirst({
-    where: { status: 'active' },
-    orderBy: { createdAt: 'asc' },
-    include: {
-      branches: { where: { status: 'active' }, orderBy: { createdAt: 'asc' } },
-      membershipPlans: { where: { status: 'active' }, orderBy: { price: 'asc' } },
-    },
-  });
-  if (!gym) throw new Error('No active gym found in Postgres');
-  const branch = gym.branches[0];
+  await connectPlatform();
+  const gym = await Gym().findOne({ status: 'active' }).sort({ createdAt: 1 });
+  if (!gym) throw new Error('No active gym found in MongoDB');
+
+  await runWithGym(gym._id, () => importIntoGym(gym));
+}
+
+async function importIntoGym(gym) {
+  const connection = await getGymConnection(gym._id);
+  const models = registerGymModels(connection);
+  const branch = await models.Branch.findOne({ status: 'active' }).sort({ createdAt: 1 });
   if (!branch) throw new Error('No active branch found for gym');
+  const membershipPlans = await models.MembershipPlan.find({ status: 'active' }).sort({ price: 1 });
 
   console.log(`Importing into gym="${gym.name}" branch="${branch.name}" (${branch.branchCode})`);
 
-  const existing = await prisma.member.findMany({
-    where: { gymId: gym.id },
-    select: { name: true, phone: true, memberCode: true },
-  });
+  const existing = await models.Member.find({}).select('name phone memberCode');
   const seen = new Set(existing.map((m) => dupKey(m.name, m.phone)));
   let nextCode = existing.length + 1;
 
@@ -182,60 +183,50 @@ async function main() {
 
     let profilePhoto = null;
     try {
-      profilePhoto = savePhoto(row.photo, gym.id, memberCode);
+      profilePhoto = savePhoto(row.photo, gym._id, memberCode);
       if (profilePhoto) photoSaved += 1;
     } catch (err) {
       console.warn(`Photo save failed for ${name}:`, err.message);
     }
 
     const status = memberStatusFor(expiryDate);
-    const plan = pickPlan(gym.membershipPlans, row.months);
+    const plan = pickPlan(membershipPlans, row.months);
 
     try {
-      await prisma.$transaction(async (tx) => {
-        const member = await tx.member.create({
-          data: {
-            gymId: gym.id,
-            memberCode,
-            branchId: branch.id,
-            name,
-            phone,
-            email: null,
-            dateOfBirth,
-            gender: '',
-            address: null,
-            emergencyContact: null,
-            profilePhoto,
-            joiningDate,
-            expiryDate,
-            status,
-            height: row.height != null && row.height !== '' ? String(row.height) : null,
-            weight: row.weight != null && row.weight !== '' ? String(row.weight) : null,
-            fitnessGoal: null,
-            healthIssue: healthIssueValue(row.healthIssues),
-            remarks: buildRemarks(row),
-            reminderLog: [],
-          },
-        });
-
-        if (plan) {
-          const membership = await tx.membership.create({
-            data: {
-              gymId: gym.id,
-              memberId: member.id,
-              branchId: branch.id,
-              membershipPlanId: plan.id,
-              startDate: joiningDate,
-              expiryDate,
-              status: status === 'expired' ? 'expired' : 'active',
-            },
-          });
-          await tx.member.update({
-            where: { id: member.id },
-            data: { membershipId: membership.id },
-          });
-        }
+      const member = await models.Member.create({
+        memberCode,
+        branchId: branch._id,
+        name,
+        phone,
+        email: null,
+        dateOfBirth,
+        gender: '',
+        address: null,
+        emergencyContact: null,
+        profilePhoto,
+        joiningDate,
+        expiryDate,
+        status,
+        height: row.height != null && row.height !== '' ? String(row.height) : null,
+        weight: row.weight != null && row.weight !== '' ? String(row.weight) : null,
+        fitnessGoal: null,
+        healthIssue: healthIssueValue(row.healthIssues),
+        remarks: buildRemarks(row),
+        reminderLog: [],
       });
+
+      if (plan) {
+        const membership = await models.Membership.create({
+          memberId: member._id,
+          branchId: branch._id,
+          membershipPlanId: plan._id,
+          startDate: joiningDate,
+          expiryDate,
+          status: status === 'expired' ? 'expired' : 'active',
+        });
+        member.membershipId = membership._id;
+        await member.save();
+      }
 
       seen.add(key);
       inserted += 1;
@@ -259,5 +250,6 @@ main()
     process.exitCode = 1;
   })
   .finally(async () => {
-    await prisma.$disconnect();
+    await closeAllGymConnections();
+    await disconnectPlatform();
   });

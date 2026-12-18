@@ -3,7 +3,12 @@ const { expiryFilter, daysUntilExpiry } = require('../services/membershipService
 const { isSmtpConfigured, safeSendMembershipReminderEmail } = require('../services/emailService');
 const { isTextbeeConfigured, safeSendTextbeeSms } = require('../services/textbeeService');
 const { safeSendSms, isSmsConfigured } = require('../services/smsService');
-const { toApi, toApiList } = require('../utils/serialize');
+const toPlain = (doc) => {
+  if (!doc) return doc;
+  const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+  if (obj._id != null && obj.id == null) obj.id = String(obj._id);
+  return obj;
+};
 
 const AUDIENCES = {
   ending_soon: {
@@ -84,8 +89,20 @@ const personalize = (template, { firstName, gymName, expiryDate, customMessage }
     .replace(/\{\{expiryDate\}\}/g, formatExpiry(expiryDate))
     .replace(/\{\{customMessage\}\}/g, customMessage || '');
 
-const audienceWhere = (audienceKey, gymId, branchFilter) => {
-  const base = { gymId, ...branchFilter, status: { not: 'inactive' } };
+const trainerMemberScope = (req) => {
+  if (req.user?.role !== 'TRAINER' || !req.user.trainerId) return {};
+  const trainerId = req.user.trainerId;
+  return {
+    $or: [{ assignedTrainerId: trainerId }, { createdByTrainerId: trainerId }],
+  };
+};
+
+const audienceWhere = (audienceKey, branchFilter, req) => {
+  const base = {
+    ...branchFilter,
+    ...trainerMemberScope(req),
+    status: { $ne: 'inactive' },
+  };
   if (audienceKey === 'ending_soon') return { ...base, ...expiryFilter('expiring', 7) };
   if (audienceKey === 'expired') return { ...base, ...expiryFilter('expired') };
   if (audienceKey === 'active') return { ...base, ...expiryFilter('active') };
@@ -93,15 +110,7 @@ const audienceWhere = (audienceKey, gymId, branchFilter) => {
   return null;
 };
 
-const memberSelect = {
-  id: true,
-  name: true,
-  phone: true,
-  email: true,
-  expiryDate: true,
-  status: true,
-  memberCode: true,
-};
+const memberSelect = 'name phone email expiryDate status memberCode';
 
 const wrapHtml = (text) =>
   `<div style="font-family:Arial,sans-serif;line-height:1.5;color:#0f172a;"><p>${String(text || '')
@@ -121,11 +130,16 @@ const sendSmsChannel = async ({ to, message }) => {
   return { sent: false, reason: 'not_configured' };
 };
 
+const {
+  buildWhatsAppUrl,
+  isWhatsAppApiConfigured,
+  sendWhatsAppApiMessage,
+} = require('../utils/whatsapp');
+
 exports.listAudiences = asyncHandler(async (req, res) => {
-  const gymId = req.user.gymId;
   const keys = ['ending_soon', 'expired', 'active', 'all_pickable'];
   const counts = await Promise.all(
-    keys.map((key) => req.prisma.member.count({ where: audienceWhere(key, gymId, req.branchFilter) }))
+    keys.map((key) => req.models.Member.countDocuments(audienceWhere(key, req.branchFilter, req)))
   );
   res.json({
     items: keys.map((key, index) => ({
@@ -137,19 +151,17 @@ exports.listAudiences = asyncHandler(async (req, res) => {
 
 exports.listMembers = asyncHandler(async (req, res) => {
   const audience = String(req.query.audience || 'ending_soon');
-  const where = audienceWhere(audience, req.user.gymId, req.branchFilter);
+  const where = audienceWhere(audience, req.branchFilter, req);
   if (!where) {
     return res.status(400).json({ message: 'Invalid audience' });
   }
-  const members = await req.prisma.member.findMany({
-    where,
-    orderBy: [{ expiryDate: 'asc' }, { name: 'asc' }],
-    take: 500,
-    select: memberSelect,
-  });
+  const members = await req.models.Member.find(where)
+    .sort({ expiryDate: 1, name: 1 })
+    .limit(500)
+    .select(memberSelect);
   res.json({
     items: members.map((m) => ({
-      ...toApi(m),
+      ...toPlain(m),
       daysLeft: daysUntilExpiry(m.expiryDate),
     })),
   });
@@ -168,7 +180,6 @@ exports.listTemplates = asyncHandler(async (_req, res) => {
 });
 
 exports.sendAlert = asyncHandler(async (req, res) => {
-  const gymId = req.user.gymId;
   const audienceKey = String(req.body.audienceKey || '').trim();
   const templateKey = String(req.body.templateKey || '').trim();
   const customMessage = String(req.body.customMessage || '').trim();
@@ -183,42 +194,28 @@ exports.sendAlert = asyncHandler(async (req, res) => {
 
   let members = [];
   if (memberIds.length) {
-    members = await req.prisma.member.findMany({
-      where: {
-        gymId,
-        ...req.branchFilter,
-        id: { in: memberIds },
-        status: { not: 'inactive' },
-      },
-      select: memberSelect,
-    });
+    members = await req.models.Member.find({
+      ...req.branchFilter,
+      ...trainerMemberScope(req),
+      _id: { $in: memberIds },
+      status: { $ne: 'inactive' },
+    }).select(memberSelect);
   } else if (audienceKey !== 'all_pickable') {
-    members = await req.prisma.member.findMany({
-      where: audienceWhere(audienceKey, gymId, req.branchFilter),
-      orderBy: [{ expiryDate: 'asc' }, { name: 'asc' }],
-      take: 500,
-      select: memberSelect,
-    });
+    members = await req.models.Member.find(audienceWhere(audienceKey, req.branchFilter, req))
+      .sort({ expiryDate: 1, name: 1 })
+      .limit(500)
+      .select(memberSelect);
   }
 
   if (!members.length) {
     return res.status(400).json({ message: 'No members selected for this alert' });
   }
 
-  const [gym, sender] = await Promise.all([
-    req.prisma.gym.findUnique({
-      where: { id: gymId },
-      select: { name: true },
-    }),
-    req.user.userId
-      ? req.prisma.user.findUnique({
-          where: { id: req.user.userId },
-          select: { id: true, name: true },
-        })
-      : null,
-  ]);
-  const gymName = gym?.name || req.gym?.name || 'our gym';
-  const sentByUserId = sender?.id || req.user.userId || null;
+  const sender = req.user.userId
+    ? await req.models.User.findById(req.user.userId).select('name')
+    : null;
+  const gymName = req.gym?.name || 'our gym';
+  const sentByUserId = sender?._id || req.user.userId || null;
   const sentByName = sender?.name || null;
 
   const recipients = [];
@@ -242,7 +239,9 @@ exports.sendAlert = asyncHandler(async (req, res) => {
 
     let emailSent = false;
     let smsSent = false;
+    let whatsappSent = false;
     const problems = [];
+    const whatsappUrl = member.phone ? buildWhatsAppUrl(member.phone, text) : null;
 
     if (member.email) {
       if (!isSmtpConfigured()) {
@@ -263,19 +262,28 @@ exports.sendAlert = asyncHandler(async (req, res) => {
       const smsResult = await sendSmsChannel({ to: member.phone, message: text });
       smsSent = !!smsResult.sent;
       if (!smsSent) problems.push(smsResult.reason || 'sms_failed');
+
+      if (isWhatsAppApiConfigured()) {
+        const waResult = await sendWhatsAppApiMessage({ to: member.phone, message: text });
+        whatsappSent = !!waResult.sent;
+        if (!whatsappSent) problems.push(waResult.reason || 'whatsapp_api_failed');
+      }
     }
 
-    const ok = emailSent || smsSent;
-    if (ok) deliveredCount += 1;
-    else failedCount += 1;
+    const ok = emailSent || smsSent || whatsappSent || Boolean(whatsappUrl);
+    if (emailSent || smsSent || whatsappSent) deliveredCount += 1;
+    else if (!whatsappUrl) failedCount += 1;
 
     recipients.push({
-      memberId: member.id,
+      memberId: member._id,
       name: member.name,
       phone: member.phone || null,
       email: member.email || null,
       emailSent,
       smsSent,
+      whatsappSent,
+      whatsappUrl,
+      message: text,
       ok,
       problems,
     });
@@ -288,44 +296,95 @@ exports.sendAlert = asyncHandler(async (req, res) => {
     customMessage,
   });
 
-  const campaign = await req.prisma.alertCampaign.create({
-    data: {
-      gymId,
-      title: template.label,
-      templateKey,
-      audienceKey,
-      audienceLabel: audience.label,
-      messagePreview: preview.slice(0, 500),
-      sentByUserId,
-      sentByName,
-      sentCount: members.length,
-      deliveredCount,
-      failedCount,
-      recipients,
-    },
-  });
-
-  res.status(201).json({
-    campaign: toApi(campaign),
+  const campaign = await req.models.AlertCampaign.create({
+    title: template.label,
+    templateKey,
+    audienceKey,
+    audienceLabel: audience.label,
+    messagePreview: preview.slice(0, 500),
+    sentByUserId,
+    sentByName,
     sentCount: members.length,
     deliveredCount,
     failedCount,
+    recipients,
+  });
+
+  const whatsappQueue = recipients
+    .filter((r) => r.whatsappUrl && !r.whatsappSent)
+    .map((r) => ({
+      memberId: r.memberId,
+      name: r.name,
+      phone: r.phone,
+      message: r.message,
+      whatsappUrl: r.whatsappUrl,
+    }));
+
+  res.status(201).json({
+    campaign: toPlain(campaign),
+    sentCount: members.length,
+    deliveredCount,
+    failedCount,
+    whatsappQueue,
+    whatsappAutoSent: recipients.filter((r) => r.whatsappSent).length,
+    whatsappApiConfigured: isWhatsAppApiConfigured(),
   });
 });
 
 exports.listCampaigns = asyncHandler(async (req, res) => {
-  const items = await req.prisma.alertCampaign.findMany({
-    where: { gymId: req.user.gymId },
-    orderBy: { createdAt: 'desc' },
-    take: 100,
-  });
-  res.json({ items: toApiList(items) });
+  const query =
+    req.user.role === 'TRAINER' && req.user.userId
+      ? { sentByUserId: req.user.userId }
+      : {};
+  const items = await req.models.AlertCampaign.find(query).sort({ createdAt: -1 }).limit(100);
+  res.json({ items: items.map(toPlain) });
 });
 
 exports.getCampaign = asyncHandler(async (req, res) => {
-  const campaign = await req.prisma.alertCampaign.findFirst({
-    where: { id: req.params.id, gymId: req.user.gymId },
-  });
+  const campaign = await req.models.AlertCampaign.findById(req.params.id);
   if (!campaign) return res.status(404).json({ message: 'Campaign not found' });
-  res.json({ campaign: toApi(campaign) });
+  if (
+    req.user.role === 'TRAINER' &&
+    String(campaign.sentByUserId || '') !== String(req.user.userId || '')
+  ) {
+    return res.status(404).json({ message: 'Campaign not found' });
+  }
+  res.json({ campaign: toPlain(campaign) });
+});
+
+exports.listNotifications = asyncHandler(async (req, res) => {
+  const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 20));
+  const unreadOnly = String(req.query.unread || '') === 'true';
+  const query = unreadOnly ? { readAt: null } : {};
+  const [items, unreadCount] = await Promise.all([
+    req.models.OwnerNotification.find(query)
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .populate('trainerId', 'name')
+      .populate('branchId', 'name')
+      .lean(),
+    req.models.OwnerNotification.countDocuments({ readAt: null }),
+  ]);
+  res.json({
+    items: items.map(toPlain),
+    unreadCount,
+  });
+});
+
+exports.markNotificationRead = asyncHandler(async (req, res) => {
+  const item = await req.models.OwnerNotification.findById(req.params.id);
+  if (!item) return res.status(404).json({ message: 'Notification not found' });
+  if (!item.readAt) {
+    item.readAt = new Date();
+    await item.save();
+  }
+  res.json({ item: toPlain(item) });
+});
+
+exports.markAllNotificationsRead = asyncHandler(async (req, res) => {
+  const result = await req.models.OwnerNotification.updateMany(
+    { readAt: null },
+    { $set: { readAt: new Date() } }
+  );
+  res.json({ ok: true, modifiedCount: result.modifiedCount || 0 });
 });

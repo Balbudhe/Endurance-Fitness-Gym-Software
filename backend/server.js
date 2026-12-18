@@ -2,7 +2,11 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 const express = require('express');
 const cors = require('cors');
-const { connectDb, disconnectDb } = require('./config/prisma');
+const { connectPlatform, disconnectPlatform } = require('./config/platformDatabase');
+const { ensureGymScope } = require('./config/ensureGymScope');
+const { getGymConnection } = require('./config/databaseManager');
+const { registerGymModels } = require('./models/gym');
+const { closeAllGymConnections } = require('./config/databaseManager');
 const { ensureDir, uploadRoot } = require('./config/cloudStorage');
 const { startMembershipReminderJob } = require('./jobs/membershipReminders');
 const { startAttendanceFinalizerJob } = require('./jobs/attendanceFinalizer');
@@ -11,9 +15,13 @@ const app = express();
 
 app.use(
   cors({
-    origin: (process.env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:5174')
+    origin: (
+      process.env.CORS_ORIGIN ||
+      'https://localhost:5173,http://localhost:5173,https://127.0.0.1:5173,http://127.0.0.1:5173'
+    )
       .split(',')
-      .map((s) => s.trim()),
+      .map((s) => s.trim())
+      .filter(Boolean),
     credentials: true,
   })
 );
@@ -51,7 +59,9 @@ const PORT = process.env.PORT || 5000;
 
 const start = async () => {
   ensureDir(uploadRoot());
-  await connectDb();
+  await connectPlatform();
+  registerGymModels(await getGymConnection());
+  await ensureGymScope();
   app.listen(PORT, () => {
     console.log(`Gym SaaS API running on port ${PORT}`);
     startMembershipReminderJob();
@@ -65,6 +75,7 @@ start().catch((error) => {
 });
 
 process.on('SIGINT', async () => {
-  await disconnectDb();
+  await closeAllGymConnections();
+  await disconnectPlatform();
   process.exit(0);
 });

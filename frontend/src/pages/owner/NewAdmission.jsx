@@ -526,7 +526,7 @@ export default function NewAdmission({ trainerMode = false }) {
             description="Choose a plan. Expiry can auto-calculate."
           >
             <div>
-              <p className="mb-2 text-sm font-medium text-slate-700">
+              <p className="mb-2 text-sm font-medium text-[var(--text-primary)]">
                 Plan <span className="text-red-600">*</span>
               </p>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
@@ -540,20 +540,27 @@ export default function NewAdmission({ trainerMode = false }) {
                       className={cn(
                         'w-full rounded-2xl border px-3.5 py-3.5 text-left transition',
                         selected
-                          ? 'border-brand-600 bg-brand-50 ring-2 ring-brand-500/20'
-                          : 'border-slate-200 bg-white'
+                          ? 'border-brand-500 bg-brand-500/15 ring-2 ring-brand-500/30 dark:border-brand-400 dark:bg-brand-500/20 dark:ring-brand-400/25'
+                          : 'border-[var(--surface-border)] bg-[var(--surface-card)] hover:border-brand-400/40'
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-sm font-semibold text-slate-900">{plan.name}</p>
-                          <p className="mt-1 text-lg font-semibold text-slate-900">₹{plan.price}</p>
-                          <p className="mt-0.5 text-xs text-slate-500">
+                          <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                            {plan.name}
+                          </p>
+                          <p className="mt-1 text-lg font-semibold text-[var(--text-primary)]">
+                            ₹{plan.price}
+                          </p>
+                          <p className="mt-0.5 text-xs text-[var(--text-muted)]">
                             {plan.durationValue} {plan.durationUnit}
                           </p>
                         </div>
                         {selected ? (
-                          <Check size={16} className="mt-0.5 shrink-0 text-brand-700" />
+                          <Check
+                            size={16}
+                            className="mt-0.5 shrink-0 text-brand-700 dark:text-brand-300"
+                          />
                         ) : null}
                       </div>
                     </button>

@@ -29,20 +29,30 @@ const sendMail = async ({ to, subject, html, text }) => {
   await transporter.sendMail({ from, to, subject, html, text });
 };
 
+const escapeHtml = (value = '') =>
+  String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 const sendPasswordResetEmail = async ({ to, name, resetUrl }) => {
   const subject = 'Reset your Gym Management password';
+  const safeName = escapeHtml(name || 'there');
+  const safeUrl = escapeHtml(resetUrl);
   const text = `Hi ${name || 'there'},\n\nReset your password using this link (valid for 1 hour):\n${resetUrl}\n\nIf you did not request this, ignore this email.`;
   const html = `
-    <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #0f172a;">
-      <p>Hi ${name || 'there'},</p>
+    <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #0f172a; max-width: 560px;">
+      <p>Hi ${safeName},</p>
       <p>We received a request to reset your Gym Management password.</p>
-      <p>
-        <a href="${resetUrl}" style="display:inline-block;background:#0f172a;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;">
+      <p style="margin: 24px 0;">
+        <a href="${safeUrl}" style="display:inline-block;background:#0f172a;color:#ffffff;padding:12px 18px;border-radius:10px;text-decoration:none;font-weight:600;">
           Reset password
         </a>
       </p>
-      <p>Or copy this link:</p>
-      <p style="word-break:break-all;">${resetUrl}</p>
+      <p>If the button does not open, copy and paste this link into your browser:</p>
+      <p style="word-break:break-all;"><a href="${safeUrl}" style="color:#0f172a;">${safeUrl}</a></p>
       <p>This link expires in 1 hour. If you did not request a reset, you can ignore this email.</p>
     </div>
   `;

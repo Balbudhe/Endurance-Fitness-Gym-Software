@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
@@ -10,8 +10,13 @@ import AuthShell from '../../components/auth/AuthShell';
 export default function ResetPassword() {
   const toast = useToast();
   const navigate = useNavigate();
+  const { token: pathToken } = useParams();
   const [searchParams] = useSearchParams();
-  const token = useMemo(() => searchParams.get('token') || '', [searchParams]);
+  const token = useMemo(() => {
+    const fromPath = pathToken ? decodeURIComponent(pathToken) : '';
+    const fromQuery = searchParams.get('token') || '';
+    return fromPath || fromQuery;
+  }, [pathToken, searchParams]);
   const [submitting, setSubmitting] = useState(false);
   const { register, handleSubmit, watch, formState: { errors } } = useForm();
 

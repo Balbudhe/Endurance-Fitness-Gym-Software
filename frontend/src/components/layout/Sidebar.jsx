@@ -95,6 +95,14 @@ const trainerNav = [
     ],
   },
   { to: '/trainer/attendance', label: 'Attendance', icon: Dumbbell },
+  {
+    label: 'Alerts',
+    icon: Bell,
+    children: [
+      { to: '/trainer/alerts/send', label: 'Send alert' },
+      { to: '/trainer/alerts/sent', label: 'Sent alerts' },
+    ],
+  },
   { to: '/trainer/profile', label: 'Profile', icon: Settings },
 ];
 
