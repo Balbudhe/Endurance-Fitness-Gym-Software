@@ -1,12 +1,6 @@
 import { useEffect, useState } from 'react';
+import { toApiPath } from '../../config/apiBase';
 import api from '../../services/api';
-
-/** Normalize stored paths like /api/files/... for axios baseURL=/api */
-const toApiPath = (src) => {
-  if (!src) return null;
-  if (/^https?:\/\//i.test(src)) return src;
-  return String(src).replace(/^\/?api\//, '');
-};
 
 export default function AuthImage({ src, alt = '', className = '' }) {
   const [url, setUrl] = useState(null);

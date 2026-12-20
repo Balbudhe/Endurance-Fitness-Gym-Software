@@ -14,15 +14,27 @@ const { startBirthdayWishJob } = require('./jobs/birthdayWishes');
 
 const app = express();
 
+const allowedOrigins = [
+  process.env.CORS_ORIGIN,
+  process.env.FRONTEND_URL,
+  'https://localhost:5173',
+  'http://localhost:5173',
+  'https://127.0.0.1:5173',
+  'http://127.0.0.1:5173',
+]
+  .flatMap((value) => String(value || '').split(','))
+  .map((value) => value.trim().replace(/\/$/, ''))
+  .filter(Boolean);
+
 app.use(
   cors({
-    origin: (
-      process.env.CORS_ORIGIN ||
-      'https://localhost:5173,http://localhost:5173,https://127.0.0.1:5173,http://127.0.0.1:5173'
-    )
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean),
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
     credentials: true,
   })
 );

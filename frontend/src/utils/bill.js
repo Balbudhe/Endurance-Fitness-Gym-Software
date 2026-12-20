@@ -1,3 +1,4 @@
+import { resolveApiUrl } from '../config/apiBase';
 import api from '../services/api';
 
 export const downloadMembershipBill = async (bill) => {
@@ -7,11 +8,11 @@ export const downloadMembershipBill = async (bill) => {
 
   const response = bill.paymentId
     ? await api.get(`/payments/${bill.paymentId}/bill`, { responseType: 'blob' }).catch(async () => {
-        const fallback = await fetch(bill.billUrl);
+        const fallback = await fetch(resolveApiUrl(bill.billUrl));
         if (!fallback.ok) throw new Error('Could not download bill');
         return { data: await fallback.blob() };
       })
-    : await fetch(bill.billUrl).then(async (res) => {
+    : await fetch(resolveApiUrl(bill.billUrl)).then(async (res) => {
         if (!res.ok) throw new Error('Could not download bill');
         return { data: await res.blob() };
       });
@@ -30,7 +31,7 @@ export const downloadMembershipBill = async (bill) => {
 
 export const openMembershipBill = (bill) => {
   if (bill?.billUrl) {
-    window.open(bill.billUrl, '_blank', 'noopener,noreferrer');
+    window.open(resolveApiUrl(bill.billUrl), '_blank', 'noopener,noreferrer');
     return;
   }
   return downloadMembershipBill(bill);

@@ -1,11 +1,12 @@
 import axios from 'axios';
+import { getApiBaseUrl, resolveApiUrl } from '../config/apiBase';
 import { branchGetter, roleGetter } from './branchBridge';
 import { isTrainerOnShift, setTrainerOnShift } from './shiftBridge';
 
 const notifyUnexpectedLogout = (token, reason) => {
   if (!token || !isTrainerOnShift()) return;
   try {
-    fetch('/api/trainer-attendance/unexpected-logout', {
+    fetch(resolveApiUrl('/api/trainer-attendance/unexpected-logout'), {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -20,7 +21,7 @@ const notifyUnexpectedLogout = (token, reason) => {
 };
 
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: getApiBaseUrl(),
 });
 
 api.interceptors.request.use((config) => {

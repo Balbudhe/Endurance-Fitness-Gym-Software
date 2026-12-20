@@ -1,7 +1,15 @@
 const fs = require('fs');
 const path = require('path');
-const PDFDocument = require('pdfkit');
 const { amountInWords } = require('../utils/amountInWords');
+
+let pdfDocumentPromise = null;
+
+const loadPdfDocument = () => {
+  if (!pdfDocumentPromise) {
+    pdfDocumentPromise = import('pdfkit').then((mod) => mod.default || mod);
+  }
+  return pdfDocumentPromise;
+};
 
 const LOGO_PATH = path.join(__dirname, '..', 'assets', 'endurance-logo.jpg');
 const FONT_REGULAR = 'C:\\Windows\\Fonts\\segoeui.ttf';
@@ -45,8 +53,9 @@ const labelValue = (doc, label, value, x, y, width) => {
   doc.font('BillSansBold').fontSize(10).fillColor('#1a1a1a').text(value || '—', x, y + 12, { width });
 };
 
-const generateMembershipBillPdf = (bill) =>
-  new Promise((resolve, reject) => {
+const generateMembershipBillPdf = async (bill) => {
+  const PDFDocument = await loadPdfDocument();
+  return new Promise((resolve, reject) => {
     const doc = new PDFDocument({ size: 'A4', margin: 0 });
     const chunks = [];
     doc.on('data', (chunk) => chunks.push(chunk));
@@ -171,6 +180,7 @@ const generateMembershipBillPdf = (bill) =>
 
     doc.end();
   });
+};
 
 module.exports = {
   generateMembershipBillPdf,
