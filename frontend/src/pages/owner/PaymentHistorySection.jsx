@@ -29,9 +29,9 @@ const collectedByBadge = (row) => {
 
 const paymentColumns = [
   { key: 'time', header: 'Date', render: (r) => formatDateTime(r.paidAt || r.createdAt) },
-  { key: 'member', header: 'Member', render: (r) => r.memberId?.name || '—' },
-  { key: 'code', header: 'Member ID', render: (r) => r.memberId?.memberCode || '—' },
-  { key: 'phone', header: 'Phone', render: (r) => r.memberId?.phone || '—' },
+  { key: 'member', header: 'Member', render: (r) => r.memberId?.name || r.memberSnapshot?.name || 'Deleted member' },
+  { key: 'code', header: 'Member ID', render: (r) => r.memberId?.memberCode || r.memberSnapshot?.memberCode || '—' },
+  { key: 'phone', header: 'Phone', render: (r) => r.memberId?.phone || r.memberSnapshot?.phone || '—' },
   { key: 'branch', header: 'Branch', render: (r) => r.branchId?.name || '—' },
   { key: 'method', header: 'Cash / Online', render: (r) => methodBadge(r.method) },
   { key: 'amount', header: 'Amount', render: (r) => formatMoney(r.amount) },

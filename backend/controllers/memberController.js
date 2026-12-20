@@ -1,10 +1,13 @@
+const fs = require('fs');
+const path = require('path');
+const mongoose = require('mongoose');
 const asyncHandler = require('../utils/asyncHandler');
 const { parsePagination, paginated } = require('../utils/pagination');
 const { nextMemberCode } = require('../utils/codes');
-const { startOfDay, addDays } = require('../utils/dates');
+const { startOfDay, addDays, parseYmdIst, ymdIst } = require('../utils/dates');
 const { expiryFilter, calculateExpiry, computeMembershipStatus, daysExpired, daysUntilExpiry } = require('../services/membershipService');
-const { toPublicPath } = require('../config/cloudStorage');
-const { createMembershipPayment } = require('../services/paymentService');
+const { toPublicPath, resolveFile } = require('../config/cloudStorage');
+const { createAdmissionReceipt } = require('../services/paymentService');
 const { sendMembershipReminder } = require('../services/membershipReminderService');
 
 const digitsOnly = (value) => String(value || '').replace(/\D/g, '');
@@ -169,8 +172,42 @@ const createAdmission = async (req) => {
     throw error;
   }
 
-  const startDate = new Date(req.body.startDate);
-  const expiryDate = req.body.expiryDate ? new Date(req.body.expiryDate) : calculateExpiry(startDate, plan);
+  const startDate = parseYmdIst(req.body.startDate);
+  if (!startDate) {
+    const error = new Error('Enter a correct start date');
+    error.status = 400;
+    throw error;
+  }
+
+  let expiryDate = calculateExpiry(startDate, plan);
+  if (req.body.expiryDate) {
+    expiryDate = parseYmdIst(req.body.expiryDate);
+    if (!expiryDate) {
+      const error = new Error('Enter a correct expiry date');
+      error.status = 400;
+      throw error;
+    }
+    if (expiryDate <= startDate) {
+      const error = new Error('Expiry date must be after the start date');
+      error.status = 400;
+      throw error;
+    }
+  }
+
+  let dateOfBirth = null;
+  if (req.body.dateOfBirth) {
+    dateOfBirth = parseYmdIst(req.body.dateOfBirth);
+    if (!dateOfBirth || Number(String(req.body.dateOfBirth).slice(0, 4)) < 1900) {
+      const error = new Error('Enter a correct date of birth');
+      error.status = 400;
+      throw error;
+    }
+    if (ymdIst(dateOfBirth) > ymdIst()) {
+      const error = new Error('Date of birth cannot be in the future');
+      error.status = 400;
+      throw error;
+    }
+  }
   const memberCode = await nextMemberCode(req.models.Member);
   const status = computeMembershipStatus(expiryDate);
 
@@ -180,7 +217,7 @@ const createAdmission = async (req) => {
     name: req.body.name,
     phone: req.body.phone,
     email: req.body.email,
-    dateOfBirth: req.body.dateOfBirth || null,
+    dateOfBirth,
     gender: req.body.gender || '',
     address: req.body.address,
     emergencyContact: req.body.emergencyContact,
@@ -209,7 +246,8 @@ const createAdmission = async (req) => {
 
   member.membershipId = membership._id;
   await member.save();
-  await createMembershipPayment(req, { member, membership, plan });
+  req.skipBillNotify = true;
+  await createAdmissionReceipt(req, { member, membership, plan });
 
   await req.models.AuditLog.create({
     actorUserId: req.user.userId,
@@ -220,7 +258,16 @@ const createAdmission = async (req) => {
     entityId: member._id,
   });
 
-  return req.models.Member.findById(member._id).populate(populateMember);
+  const savedMember = await req.models.Member.findById(member._id).populate(populateMember);
+  const { safeSendAdmissionWelcome } = require('../services/admissionWelcomeService');
+  req.welcomeDelivery = await safeSendAdmissionWelcome(req, savedMember);
+  try {
+    const { processMemberBirthday } = require('../services/birthdayWishService');
+    await processMemberBirthday({ member: savedMember, gymName: req.gym?.name });
+  } catch (error) {
+    console.error('Admission birthday wish failed:', error.message);
+  }
+  return savedMember;
 };
 
 exports.lookupMember = asyncHandler(async (req, res) => {
@@ -248,6 +295,49 @@ exports.lookupMember = asyncHandler(async (req, res) => {
   res.json({
     byPhone: enrich(byPhone),
     byEmail: enrich(byEmail),
+  });
+});
+
+exports.listBirthdays = asyncHandler(async (req, res) => {
+  const { nextBirthdayInfo, birthdayWishStatus } = require('../services/birthdayWishService');
+  const windowDays = Math.min(Math.max(Number(req.query.days) || 30, 0), 90);
+  const scope = String(req.query.scope || 'all');
+  const members = await req.models.Member.find({
+    ...req.branchFilter,
+    status: { $ne: 'inactive' },
+    dateOfBirth: { $exists: true, $ne: null },
+  })
+    .populate(populateMember)
+    .lean();
+
+  const upcomingItems = members
+    .map((member) => {
+      const info = nextBirthdayInfo(member.dateOfBirth);
+      if (!info || info.daysUntil > windowDays) return null;
+      return {
+        ...member,
+        nextBirthday: info.nextBirthday,
+        daysUntilBirthday: info.daysUntil,
+        birthdayWhen: info.isToday ? 'today' : 'upcoming',
+        ...birthdayWishStatus(member, info.wishYear),
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.daysUntilBirthday - b.daysUntilBirthday || a.name.localeCompare(b.name));
+
+  const items = upcomingItems.filter((item) => {
+    if (scope === 'today') return item.birthdayWhen === 'today';
+    if (scope === 'upcoming') return item.birthdayWhen === 'upcoming';
+    return true;
+  });
+
+  res.json({
+    items,
+    counts: {
+      today: upcomingItems.filter((item) => item.birthdayWhen === 'today').length,
+      upcoming: upcomingItems.filter((item) => item.birthdayWhen === 'upcoming').length,
+      sent: upcomingItems.filter((item) => item.wishSent).length,
+    },
   });
 });
 
@@ -335,7 +425,26 @@ exports.updateMember = asyncHandler(async (req, res) => {
     'remarks',
     'status',
   ];
+  if (req.body.dateOfBirth !== undefined) {
+    if (!req.body.dateOfBirth) {
+      member.dateOfBirth = null;
+    } else {
+      const dateOfBirth = parseYmdIst(req.body.dateOfBirth);
+      if (!dateOfBirth || Number(String(req.body.dateOfBirth).slice(0, 4)) < 1900) {
+        const error = new Error('Enter a correct date of birth');
+        error.status = 400;
+        throw error;
+      }
+      if (ymdIst(dateOfBirth) > ymdIst()) {
+        const error = new Error('Date of birth cannot be in the future');
+        error.status = 400;
+        throw error;
+      }
+      member.dateOfBirth = dateOfBirth;
+    }
+  }
   allowed.forEach((field) => {
+    if (field === 'dateOfBirth') return;
     if (req.body[field] !== undefined) member[field] = req.body[field];
   });
   if (req.body.status === 'active') {
@@ -411,6 +520,61 @@ exports.sendReminder = asyncHandler(async (req, res) => {
     result,
     message: parts.join('. ') || 'Reminder processed',
   });
+});
+
+exports.deleteMember = asyncHandler(async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ message: 'Invalid member id' });
+  }
+
+  const member = await req.models.Member.findById(req.params.id);
+  if (!member) return res.status(404).json({ message: 'Member not found' });
+
+  const [membership, trainer] = await Promise.all([
+    member.membershipId
+      ? req.models.Membership.findById(member.membershipId).populate('membershipPlanId', 'name').lean()
+      : req.models.Membership.findOne({ memberId: member._id }).populate('membershipPlanId', 'name').lean(),
+    member.assignedTrainerId
+      ? req.models.Trainer.findById(member.assignedTrainerId).select('name').lean()
+      : null,
+  ]);
+
+  await req.models.MembershipPayment.updateMany(
+    { memberId: member._id },
+    {
+      $set: {
+        memberSnapshot: {
+          name: member.name,
+          memberCode: member.memberCode,
+          phone: member.phone,
+          email: member.email || '',
+          planName: membership?.membershipPlanId?.name || '',
+          startDate: membership?.startDate || member.joiningDate,
+          expiryDate: membership?.expiryDate || member.expiryDate,
+          trainerName: trainer?.name || '',
+        },
+      },
+    }
+  );
+
+  await req.models.Membership.deleteMany({ memberId: member._id });
+
+  if (member.profilePhoto) {
+    const filePath = resolveFile('members', path.basename(String(member.profilePhoto)));
+    await fs.promises.unlink(filePath).catch(() => {});
+  }
+
+  await req.models.AuditLog.create({
+    actorUserId: req.user.userId,
+    actorRole: req.user.role,
+    branchId: member.branchId,
+    action: 'MEMBER_DELETE',
+    entity: 'Member',
+    entityId: member._id,
+  });
+
+  await member.deleteOne();
+  res.json({ ok: true, id: String(req.params.id), message: 'Member deleted' });
 });
 
 exports.createAdmission = createAdmission;

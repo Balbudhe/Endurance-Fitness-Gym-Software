@@ -169,6 +169,44 @@ exports.deactivateBranch = asyncHandler(async (req, res) => {
   res.json({ item: branch });
 });
 
+exports.deleteBranch = asyncHandler(async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ message: 'Invalid branch id' });
+  }
+
+  const branch = await req.models.Branch.findById(req.params.id);
+  if (!branch) return res.status(404).json({ message: 'Branch not found' });
+
+  const branchId = branch._id;
+  const [trainers, members, memberships, payments, attendance, users] = await Promise.all([
+    req.models.Trainer.countDocuments({ branchId }),
+    req.models.Member.countDocuments({ branchId }),
+    req.models.Membership.countDocuments({ branchId }),
+    req.models.MembershipPayment.countDocuments({ branchId }),
+    req.models.TrainerAttendance.countDocuments({ branchId }),
+    req.models.User.countDocuments({ branchId }),
+  ]);
+
+  if (trainers || members || memberships || payments || attendance || users) {
+    return res.status(409).json({
+      message:
+        'This branch has trainers, members, or history. Deactivate it instead of deleting.',
+    });
+  }
+
+  await branch.deleteOne();
+  await req.models.AuditLog.create({
+    actorUserId: req.user.userId,
+    actorRole: req.user.role,
+    action: 'BRANCH_DELETE',
+    entity: 'Branch',
+    entityId: branch._id,
+    meta: { name: branch.name, branchCode: branch.branchCode },
+  });
+
+  res.json({ ok: true, id: String(branch._id) });
+});
+
 exports.branchOverview = asyncHandler(async (req, res) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
     return res.status(400).json({ message: 'Invalid branch id' });

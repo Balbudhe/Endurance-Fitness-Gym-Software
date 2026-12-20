@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { Eye } from 'lucide-react';
 import api from '../../services/api';
 import { useBranch } from '../../context/BranchContext';
 import { useToast } from '../../context/ToastContext';
@@ -10,10 +11,12 @@ import Skeleton from '../../components/common/Skeleton';
 import DataTable from '../../components/tables/DataTable';
 import FilterBar, { FilterField } from '../../components/filters/FilterBar';
 import Modal from '../../components/common/Modal';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import AuthImage from '../../components/common/AuthImage';
 import ImageLightbox from '../../components/common/ImageLightbox';
 import { statusBadge } from '../../components/common/Badge';
 import MemberRowActions from '../../components/members/MemberRowActions';
+import MemberDetailsModal from '../../components/members/MemberDetailsModal';
 import EditMemberModal from '../../components/members/EditMemberModal';
 import MobileCard, { MobileCardActions, MobileCardHeader, MobileCardMeta } from '../../components/mobile/MobileCard';
 import { formatDate, initials, cn } from '../../utils/format';
@@ -38,6 +41,9 @@ export default function OwnerMembers() {
   const [page, setPage] = useState(1);
   const [assigning, setAssigning] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [viewing, setViewing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [removing, setRemoving] = useState(false);
   const [assignedTrainerId, setAssignedTrainerId] = useState('');
   const [lightbox, setLightbox] = useState(null);
   const [kpi, setKpi] = useState({ activeMembers: 0, expiringSoon: 0, expired: 0 });
@@ -92,6 +98,34 @@ export default function OwnerMembers() {
     setPagination(data.pagination);
   };
 
+  const reloadKpi = async () => {
+    try {
+      const { data } = await api.get('/reports/dashboard');
+      setKpi({
+        activeMembers: data?.stats?.activeMembers || 0,
+        expiringSoon: data?.stats?.expiringSoon || 0,
+        expired: data?.stats?.expired || 0,
+      });
+    } catch {
+      /* keep the last counts */
+    }
+  };
+
+  const removeMember = async () => {
+    if (!deleting || removing) return;
+    setRemoving(true);
+    try {
+      await api.delete(`/members/${deleting._id}`);
+      toast.push('Member deleted');
+      setDeleting(null);
+      await Promise.all([reloadMembers(), reloadKpi()]);
+    } catch (error) {
+      toast.push(error.response?.data?.message || 'Could not delete member', 'error');
+    } finally {
+      setRemoving(false);
+    }
+  };
+
   useEffect(() => {
     const load = async () => {
       setLoading(true);
@@ -116,6 +150,10 @@ export default function OwnerMembers() {
     setEditing(member);
   };
 
+  const openView = (member) => {
+    setViewing(member);
+  };
+
   return (
     <div>
       <PageHeader
@@ -124,7 +162,7 @@ export default function OwnerMembers() {
         actions={
           <Link
             to="/owner/admissions/new"
-            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-400"
+            className="inline-flex min-h-11 items-center justify-center rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-600"
           >
             New admission
           </Link>
@@ -252,21 +290,29 @@ export default function OwnerMembers() {
                 />
                 <MobileCardMeta
                   items={[
-                    { label: 'Branch', value: r.branchId?.name },
-                    { label: 'Email', value: r.email || '—' },
                     { label: 'Plan', value: r.membershipId?.membershipPlanId?.name },
-                    { label: 'Trainer', value: r.assignedTrainerId?.name || '—' },
                     { label: 'Expiry', value: formatDate(r.expiryDate) },
                   ]}
                 />
                 <MobileCardActions>
-                  <MemberRowActions
-                    member={r}
-                    compact
-                    onEdit={openEdit}
-                    onAssign={openAssign}
-                    onChanged={reloadMembers}
-                  />
+                  <div className="grid w-full grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openView(r)}
+                      className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-3 text-[12px] font-semibold text-[var(--text-primary)]"
+                    >
+                      <Eye size={14} />
+                      View
+                    </button>
+                    <MemberRowActions
+                      member={r}
+                      compact
+                      onEdit={openEdit}
+                      onAssign={openAssign}
+                      onDelete={setDeleting}
+                      onChanged={reloadMembers}
+                    />
+                  </div>
                 </MobileCardActions>
               </MobileCard>
             )}
@@ -298,35 +344,53 @@ export default function OwnerMembers() {
                     </div>
                   ),
               },
-              { key: 'memberCode', header: 'Member ID' },
-              { key: 'name', header: 'Member' },
-              { key: 'branch', header: 'Branch', render: (r) => r.branchId?.name },
+              {
+                key: 'name',
+                header: 'Member',
+                render: (r) => (
+                  <div>
+                    <p className="font-medium text-[var(--text-primary)]">{r.name}</p>
+                    <p className="text-xs text-[var(--text-muted)]">{r.memberCode || '—'}</p>
+                  </div>
+                ),
+              },
               { key: 'phone', header: 'Phone' },
-              { key: 'email', header: 'Email', render: (r) => r.email || '—' },
-              { key: 'added', header: 'Added By', render: (r) => r.createdByTrainerId?.name || 'Owner' },
-              { key: 'assigned', header: 'Assigned Trainer', render: (r) => r.assignedTrainerId?.name || '—' },
               { key: 'plan', header: 'Membership', render: (r) => r.membershipId?.membershipPlanId?.name || '—' },
-              { key: 'join', header: 'Joining Date', render: (r) => formatDate(r.joiningDate) },
-              { key: 'exp', header: 'Expiry Date', render: (r) => formatDate(r.expiryDate) },
+              { key: 'exp', header: 'Expiry', render: (r) => formatDate(r.expiryDate) },
               { key: 'status', header: 'Status', render: (r) => statusBadge(r.status === 'inactive' ? 'inactive' : r.membershipStatus || r.status) },
-              ...(preset.status === 'expired'
-                ? [{ key: 'days', header: 'Days Expired', render: (r) => r.daysExpired ?? '—' }]
-                : []),
               {
                 key: 'actions',
                 header: 'Actions',
+                className: 'members-actions-col',
                 render: (r) => (
-                  <MemberRowActions
-                    member={r}
-                    onEdit={openEdit}
-                    onAssign={openAssign}
-                    onChanged={reloadMembers}
-                  />
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openView(r)}
+                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-3 text-[12px] font-semibold text-[var(--text-primary)] transition hover:bg-[var(--surface-hover)]"
+                    >
+                      <Eye size={14} />
+                      View
+                    </button>
+                    <MemberRowActions
+                      member={r}
+                      onEdit={openEdit}
+                      onAssign={openAssign}
+                      onDelete={setDeleting}
+                      onChanged={reloadMembers}
+                    />
+                  </div>
                 ),
               },
             ]}
           />
           <Pagination pagination={pagination} onPage={setPage} />
+          <MemberDetailsModal
+            open={!!viewing}
+            member={viewing}
+            onClose={() => setViewing(null)}
+            onPhoto={setLightbox}
+          />
           <EditMemberModal
             open={!!editing}
             member={editing}
@@ -349,7 +413,7 @@ export default function OwnerMembers() {
             </select>
             <button
               type="button"
-              className="mt-4 min-h-11 w-full rounded-xl bg-brand-500 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-400"
+              className="mt-4 min-h-11 w-full rounded-xl bg-brand-500 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-600"
               onClick={async () => {
                 try {
                   await api.patch(`/members/${assigning._id}/assign-trainer`, { assignedTrainerId });
@@ -369,6 +433,21 @@ export default function OwnerMembers() {
             src={lightbox?.src}
             alt={lightbox?.alt}
             onClose={() => setLightbox(null)}
+          />
+          <ConfirmDialog
+            open={!!deleting}
+            title="Delete member"
+            message={
+              deleting
+                ? `Delete ${deleting.name}? This removes the member and their membership. Payment history stays available.`
+                : ''
+            }
+            confirmLabel={removing ? 'Deleting...' : 'Delete member'}
+            danger
+            onConfirm={removeMember}
+            onClose={() => {
+              if (!removing) setDeleting(null);
+            }}
           />
         </>
       )}

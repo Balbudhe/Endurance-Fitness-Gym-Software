@@ -59,7 +59,7 @@ export default function InstallPrompt() {
           <Download size={18} />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-[var(--text-primary)]">Install Gym app</p>
+          <p className="text-sm font-semibold text-[var(--text-primary)]">Install Endurance</p>
           <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-muted)]">
             {isIos && !deferred
               ? 'Tap Share, then Add to Home Screen for a full-screen app.'

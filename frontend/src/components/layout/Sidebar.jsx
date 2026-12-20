@@ -12,10 +12,12 @@ import {
   Bell,
   MessageSquare,
   ClipboardList,
+  Cake,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { cn, initials } from '../../utils/format';
+import { cn } from '../../utils/format';
+import BrandLogo from '../brand/BrandLogo';
 
 const ownerGroups = [
   {
@@ -32,6 +34,7 @@ const ownerGroups = [
           { to: '/owner/members/expired', label: 'Expired' },
         ],
       },
+      { to: '/owner/birthdays', label: 'Birthdays', icon: Cake },
       { to: '/owner/admissions', label: 'Admissions', icon: UserPlus },
       {
         label: 'Memberships',
@@ -84,6 +87,7 @@ const ownerGroups = [
 const trainerNav = [
   { to: '/trainer/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/trainer/members', label: 'My Members', icon: Users },
+  { to: '/trainer/birthdays', label: 'Birthdays', icon: Cake },
   { to: '/trainer/admissions/new', label: 'New Admission', icon: UserPlus },
   {
     label: 'Memberships',
@@ -168,19 +172,22 @@ function SectionLabel({ children }) {
 export default function Sidebar({ role, onNavigate }) {
   const { user } = useAuth();
   const gymName = user?.gymName || 'Gym';
-  const mark = initials(gymName);
 
   return (
     <aside className="flex h-full w-64 flex-col border-r border-[var(--surface-border)] bg-[var(--surface-card)]/80 backdrop-blur-sm">
       <div className="flex items-center gap-3 border-b border-[var(--surface-border)] px-4 py-4">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 via-fuchsia-500 to-orange-400 text-sm font-bold text-white shadow-sm">
-          {mark}
-        </div>
+        <BrandLogo
+          variant="mark"
+          alt=""
+          className="h-11 w-11 shrink-0 rounded-xl bg-black object-contain ring-1 ring-[#d4af37]/40"
+        />
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold tracking-tight text-[var(--text-primary)]">
             {gymName}
           </p>
-          <p className="text-xs text-[var(--text-muted)]">Gym CRM</p>
+          <p className="truncate text-[11px] font-medium uppercase tracking-[0.16em] text-[#9a781f] dark:text-[#d4af37]">
+            Fitness Club
+          </p>
         </div>
       </div>
 

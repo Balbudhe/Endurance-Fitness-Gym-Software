@@ -30,7 +30,7 @@ export default function DataTable({
           <thead>
             <tr>
               {columns.map((col) => (
-                <th key={col.key}>{col.header}</th>
+                <th key={col.key} className={col.className}>{col.header}</th>
               ))}
             </tr>
           </thead>
@@ -42,7 +42,7 @@ export default function DataTable({
                 className={onRowClick ? 'cursor-pointer' : undefined}
               >
                 {columns.map((col) => (
-                  <td key={col.key}>{col.render ? col.render(row) : row[col.key]}</td>
+                  <td key={col.key} className={col.className}>{col.render ? col.render(row) : row[col.key]}</td>
                 ))}
               </tr>
             ))}

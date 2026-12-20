@@ -58,7 +58,12 @@ export const BranchProvider = ({ children }) => {
       loading,
       reloadBranches: async () => {
         const { data } = await api.get('/branches');
-        setBranches(data.items || []);
+        const items = data.items || [];
+        setBranches(items);
+        if (selectedBranch !== 'ALL' && !items.some((item) => item._id === selectedBranch)) {
+          setSelectedBranch('ALL');
+          localStorage.setItem(storageKey, 'ALL');
+        }
       },
     }),
     [selectedBranch, branches, currentBranch, loading, storageKey]

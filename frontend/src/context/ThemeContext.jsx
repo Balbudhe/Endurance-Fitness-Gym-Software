@@ -24,7 +24,7 @@ const applyTheme = (mode) => {
     meta.setAttribute('name', 'theme-color');
     document.head.appendChild(meta);
   }
-  meta.setAttribute('content', isDark ? '#09090b' : '#ffffff');
+  meta.setAttribute('content', isDark ? '#09090b' : '#fafafa');
 };
 
 export function ThemeProvider({ children }) {

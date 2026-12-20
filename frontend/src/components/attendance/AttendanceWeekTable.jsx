@@ -191,7 +191,7 @@ export default function AttendanceWeekTable({
                     className={cn(
                       'border-b border-[var(--surface-border)] last:border-b-0',
                       row.isToday
-                        ? 'bg-brand-500/[0.07] shadow-[inset_3px_0_0_0_#8b5cf6]'
+                        ? 'bg-brand-500/[0.07] shadow-[inset_3px_0_0_0_#d4af37]'
                         : row.sunday
                           ? 'bg-[var(--surface-muted)]/50'
                           : 'hover:bg-[var(--surface-hover)]'

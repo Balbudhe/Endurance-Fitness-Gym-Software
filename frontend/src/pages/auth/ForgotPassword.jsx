@@ -33,7 +33,7 @@ export default function ForgotPassword() {
         !sent ? (
           <>
             Remembered it?{' '}
-            <Link className="font-medium text-brand-700" to="/login">
+            <Link className="font-medium text-brand-700 dark:text-[#d4af37]" to="/login">
               Sign in
             </Link>
           </>
@@ -45,7 +45,7 @@ export default function ForgotPassword() {
           <p className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
             If an account exists for that email, a password reset link has been sent.
           </p>
-          <Link to="/login" className="block text-center text-sm font-medium text-brand-700">
+          <Link to="/login" className="block text-center text-sm font-medium text-brand-700 dark:text-[#d4af37]">
             Back to sign in
           </Link>
         </div>
@@ -57,7 +57,7 @@ export default function ForgotPassword() {
           <button
             type="submit"
             disabled={submitting}
-            className="min-h-12 w-full rounded-2xl bg-slate-900 py-3 text-sm font-semibold text-white"
+            className="min-h-12 w-full rounded-2xl bg-[#0c0c0c] py-3 text-sm font-semibold text-[#f3e6c0] ring-1 ring-[#d4af37]/45"
           >
             {submitting ? 'Sending...' : 'Send reset link'}
           </button>

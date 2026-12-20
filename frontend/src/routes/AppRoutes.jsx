@@ -8,6 +8,7 @@ import ForgotPassword from '../pages/auth/ForgotPassword';
 import ResetPassword from '../pages/auth/ResetPassword';
 import OwnerDashboard from '../pages/owner/Dashboard';
 import OwnerMembers from '../pages/owner/Members';
+import Birthdays from '../pages/owner/Birthdays';
 import OwnerAdmissions from '../pages/owner/Admissions';
 import NewAdmission from '../pages/owner/NewAdmission';
 import OwnerTrainers from '../pages/owner/Trainers';
@@ -52,6 +53,7 @@ export default function AppRoutes() {
         <Route path="members/active" element={<OwnerMembers />} />
         <Route path="members/expiring" element={<OwnerMembers />} />
         <Route path="members/expired" element={<OwnerMembers />} />
+        <Route path="birthdays" element={<Birthdays />} />
         <Route path="admissions" element={<OwnerAdmissions />} />
         <Route path="admissions/new" element={<NewAdmission />} />
         <Route path="trainers" element={<OwnerTrainers />} />
@@ -74,6 +76,7 @@ export default function AppRoutes() {
       <Route path="/trainer" element={<TrainerLayout />}>
         <Route path="dashboard" element={<TrainerDashboard />} />
         <Route path="members" element={<MyMembers />} />
+        <Route path="birthdays" element={<Birthdays />} />
         <Route path="admissions/new" element={<TrainerNewAdmission />} />
         <Route path="memberships/active" element={<MyMembers status="active" />} />
         <Route path="memberships/expiring" element={<MyMembers status="expiring" />} />

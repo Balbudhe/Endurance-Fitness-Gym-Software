@@ -67,7 +67,8 @@ const parseYmdIst = (value) => {
   const ymd = String(value || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
   const parsed = new Date(`${ymd}T00:00:00+05:30`);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  if (Number.isNaN(parsed.getTime())) return null;
+  return ymdIst(parsed) === ymd ? parsed : null;
 };
 
 const monthKeyIst = (date = new Date()) => ymdIst(date).slice(0, 7);

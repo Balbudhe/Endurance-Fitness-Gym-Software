@@ -72,10 +72,76 @@ const sendWhatsAppApiMessage = async ({ to, message }) => {
   }
 };
 
+const sendWhatsAppApiDocument = async ({ to, filePath, filename, caption }) => {
+  if (!isWhatsAppApiConfigured()) {
+    return { sent: false, reason: 'not_configured' };
+  }
+  const number = toWhatsAppNumber(to);
+  if (!number) return { sent: false, reason: 'invalid_phone' };
+  if (!filePath) return { sent: false, reason: 'missing_file' };
+
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  const token = process.env.WHATSAPP_ACCESS_TOKEN;
+
+  try {
+    const fs = require('fs');
+    const form = new FormData();
+    form.append('messaging_product', 'whatsapp');
+    form.append('type', 'application/pdf');
+    form.append(
+      'file',
+      new Blob([fs.readFileSync(filePath)], { type: 'application/pdf' }),
+      filename || 'membership-bill.pdf'
+    );
+
+    const upload = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/media`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+    const uploaded = await upload.json().catch(() => ({}));
+    if (!upload.ok || !uploaded.id) {
+      return {
+        sent: false,
+        reason: uploaded?.error?.message || `whatsapp_media_${upload.status}`,
+      };
+    }
+
+    const response = await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: number,
+        type: 'document',
+        document: {
+          id: uploaded.id,
+          filename: filename || 'membership-bill.pdf',
+          caption: String(caption || '').slice(0, 1024),
+        },
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return {
+        sent: false,
+        reason: data?.error?.message || `whatsapp_api_${response.status}`,
+      };
+    }
+    return { sent: true, reason: null, id: data?.messages?.[0]?.id || null };
+  } catch (error) {
+    return { sent: false, reason: error.message || 'whatsapp_api_failed' };
+  }
+};
+
 module.exports = {
   digitsOnly,
   toWhatsAppNumber,
   buildWhatsAppUrl,
   isWhatsAppApiConfigured,
   sendWhatsAppApiMessage,
+  sendWhatsAppApiDocument,
 };

@@ -27,6 +27,14 @@ const memberSchema = new Schema(
     fitnessGoal: { type: String, trim: true },
     healthIssue: { type: String, required: true, trim: true },
     remarks: { type: String, trim: true },
+    birthdayWishLog: [
+      {
+        year: { type: Number, required: true },
+        sentAt: { type: Date, default: Date.now },
+        emailSent: { type: Boolean, default: false },
+        _id: false,
+      },
+    ],
     reminderLog: [
       {
         kind: {

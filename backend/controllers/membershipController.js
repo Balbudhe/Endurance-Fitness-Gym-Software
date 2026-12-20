@@ -103,5 +103,5 @@ exports.createMembership = asyncHandler(async (req, res) => {
   await member.save();
   await createMembershipPayment(req, { member, membership: item, plan });
 
-  res.status(201).json({ item });
+  res.status(201).json({ item, bill: req.billDelivery || null });
 });

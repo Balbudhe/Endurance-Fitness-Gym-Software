@@ -11,17 +11,18 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: [
         'favicon.png',
-        'icons/icon.svg',
+        'brand/endurance-logo.jpg',
+        'brand/endurance-mark.jpg',
         'icons/apple-touch-icon.png',
         'icons/pwa-192x192.png',
         'icons/pwa-512x512.png',
       ],
       manifest: {
-        name: 'Gym Management',
-        short_name: 'GymApp',
-        description: 'Gym management app for owners and trainers',
-        theme_color: '#0f172a',
-        background_color: '#f8fafc',
+        name: 'Endurance Fitness Club',
+        short_name: 'Endurance',
+        description: 'Endurance Fitness Club management for owners and trainers',
+        theme_color: '#050505',
+        background_color: '#050505',
         display: 'standalone',
         orientation: 'portrait',
         start_url: '/',
@@ -48,14 +49,14 @@ export default defineConfig({
       },
       workbox: {
         navigateFallback: '/index.html',
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff2}'],
         runtimeCaching: [
           {
             urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
             handler: 'NetworkFirst',
             options: {
               cacheName: 'api-cache',
-              networkTimeoutSeconds: 8,
+              networkTimeoutSeconds: 20,
               expiration: {
                 maxEntries: 64,
                 maxAgeSeconds: 60 * 5,

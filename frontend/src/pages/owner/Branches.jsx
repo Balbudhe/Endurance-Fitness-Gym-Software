@@ -6,6 +6,7 @@ import {
   MapPin,
   Pencil,
   Plus,
+  Trash2,
   Users,
   UserCheck,
   Clock3,
@@ -22,7 +23,7 @@ import BranchLocationPicker from '../../components/branches/BranchLocationPicker
 import { statusBadge } from '../../components/common/Badge';
 import { cn } from '../../utils/format';
 import { getPrecisePosition } from '../../utils/geolocation';
-import { buildGoogleMapsUrl, parseGoogleMapsUrl } from '../../utils/googleMapsUrl';
+import { buildGoogleMapsUrl, extractGoogleMapsUrl, parseGoogleMapsUrl } from '../../utils/googleMapsUrl';
 
 const emptyLocation = () => ({
   lat: null,
@@ -38,6 +39,8 @@ export default function Branches() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [confirm, setConfirm] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [removing, setRemoving] = useState(false);
   const [saving, setSaving] = useState(false);
   const [locating, setLocating] = useState(false);
   const [applyingMaps, setApplyingMaps] = useState(false);
@@ -133,6 +136,7 @@ export default function Branches() {
       return;
     }
 
+    const mapsUrl = extractGoogleMapsUrl(raw) || raw;
     const parsed = parseGoogleMapsUrl(raw);
     if (parsed) {
       setLocation({
@@ -140,8 +144,9 @@ export default function Branches() {
         lng: parsed.lng,
         accuracy: null,
         address: '',
-        mapsUrl: raw,
+        mapsUrl,
       });
+      setMapsUrlInput(mapsUrl);
       setLocationMethod('maps');
       toast.push('Location set from Google Maps link');
       return;
@@ -158,8 +163,9 @@ export default function Branches() {
         lng: data.location.lng,
         accuracy: null,
         address: data.location.address || '',
-        mapsUrl: raw,
+        mapsUrl,
       });
+      setMapsUrlInput(mapsUrl);
       setLocationMethod('maps');
       toast.push('Location set from Google Maps link');
     } catch (error) {
@@ -209,6 +215,21 @@ export default function Branches() {
     toast.push('Branch status updated');
     setConfirm(null);
     reloadBranches();
+  };
+
+  const removeBranch = async () => {
+    if (!deleting || removing) return;
+    setRemoving(true);
+    try {
+      await api.delete(`/branches/${deleting._id}`);
+      toast.push('Branch deleted');
+      setDeleting(null);
+      reloadBranches();
+    } catch (error) {
+      toast.push(error.response?.data?.message || 'Could not delete branch', 'error');
+    } finally {
+      setRemoving(false);
+    }
   };
 
   const locationReady = location.lat != null && location.lng != null;
@@ -365,6 +386,14 @@ export default function Branches() {
                 >
                   {branch.status === 'active' ? 'Deactivate' : 'Activate'}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleting(branch)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-2 text-sm font-medium text-rose-600 transition hover:bg-rose-50"
+                >
+                  <Trash2 size={14} />
+                  Delete
+                </button>
               </div>
             </div>
           ))}
@@ -458,6 +487,22 @@ export default function Branches() {
         message="Deactivated branches remain in history but should not be used for new admissions."
         onClose={() => setConfirm(null)}
         onConfirm={toggle}
+      />
+
+      <ConfirmDialog
+        open={!!deleting}
+        title="Delete branch"
+        message={
+          deleting
+            ? `Delete ${deleting.name}? This cannot be undone. Branches with trainers, members, or history cannot be deleted — deactivate those instead.`
+            : ''
+        }
+        confirmLabel={removing ? 'Deleting...' : 'Delete branch'}
+        danger
+        onConfirm={removeBranch}
+        onClose={() => {
+          if (!removing) setDeleting(null);
+        }}
       />
     </div>
   );

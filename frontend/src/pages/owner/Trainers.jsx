@@ -201,14 +201,23 @@ export default function OwnerTrainers() {
               : `Filtered to ${currentBranch?.name || 'selected branch'}`}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-slate-800"
-        >
-          <Plus size={16} />
-          Add trainer
-        </button>
+        {branches.length === 0 ? (
+          <Link
+            to="/owner/branches"
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-slate-800"
+          >
+            Add branch first
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-slate-800"
+          >
+            <Plus size={16} />
+            Add trainer
+          </button>
+        )}
       </div>
 
       <div className="mb-5 grid gap-3 sm:grid-cols-3">
@@ -246,7 +255,9 @@ export default function OwnerTrainers() {
           description={
             debouncedSearch
               ? 'Try a different search, or clear filters.'
-              : 'Add your first trainer to start assigning members and tracking attendance.'
+              : branches.length === 0
+                ? 'Add a branch first, then create trainers for that location.'
+                : 'Add your first trainer to start assigning members and tracking attendance.'
           }
         />
       ) : (

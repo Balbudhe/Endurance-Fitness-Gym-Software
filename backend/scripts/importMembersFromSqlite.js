@@ -1,18 +1,24 @@
 /**
- * Import Students from ../../database.db into MongoDB members.
- * Skip only when BOTH name and phone already exist (case-insensitive name, digit phone).
+ * Import Students, photos, memberships, and matching payments
+ * from ../database (1).db into Endurance Fitness Club.
+ * Existing website members are kept. Staff logins from the old file are not imported
+ * because those accounts have usernames and no email addresses.
  */
 require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
-const Database = require('better-sqlite3');
+const { DatabaseSync } = require('node:sqlite');
 const { connectPlatform, disconnectPlatform } = require('../config/platformDatabase');
 const { getGymConnection, closeAllGymConnections } = require('../config/databaseManager');
 const { registerGymModels } = require('../models/gym');
 const Gym = require('../models/platform/Gym');
 const { runWithGym } = require('../utils/gymContext');
 const { ensureDir, uploadRoot, toPublicPath } = require('../config/cloudStorage');
-const sqlitePath = path.resolve(__dirname, '../../database.db');
+const { parseYmdIst } = require('../utils/dates');
+const { computeMembershipStatus } = require('../services/membershipService');
+
+const sqlitePath = path.resolve(__dirname, '../../database (1).db');
+const GYM_SLUG = 'endurance-fitness-club';
 
 const digitsOnly = (value) => String(value || '').replace(/\D/g, '');
 
@@ -23,55 +29,64 @@ const normalizePhone = (phone) => {
   return d;
 };
 
-const normalizeName = (name) =>
-  String(name || '')
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, ' ');
-
-const dupKey = (name, phone) => `${normalizeName(name)}|${normalizePhone(phone)}`;
-
 const isSaneDate = (d) => {
   if (!(d instanceof Date) || Number.isNaN(d.getTime())) return false;
   const y = d.getUTCFullYear();
-  // Reject absurd legacy values (e.g. year 19199) that Prisma cannot store.
   return y >= 1900 && y <= 2100;
 };
 
 const parseDate = (value) => {
   if (value == null || value === '') return null;
-  let d = null;
-  if (value instanceof Date) d = value;
-  else if (typeof value === 'number') d = new Date(value);
-  else {
-    const raw = String(value).trim();
-    if (/^\d+$/.test(raw)) d = new Date(Number(raw));
-    else if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) d = new Date(`${raw}T00:00:00.000Z`);
-    else d = new Date(raw);
+  if (value instanceof Date) return isSaneDate(value) ? value : null;
+  if (typeof value === 'number' || (typeof value === 'bigint')) {
+    const d = new Date(Number(value));
+    return isSaneDate(d) ? d : null;
   }
+  const raw = String(value).trim();
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const d = parseYmdIst(raw);
+    return isSaneDate(d) ? d : null;
+  }
+  if (/^\d{11,}$/.test(raw)) {
+    const d = new Date(Number(raw));
+    return isSaneDate(d) ? d : null;
+  }
+  const d = new Date(raw);
   return isSaneDate(d) ? d : null;
 };
-
-const pad = (n, size = 4) => String(n).padStart(size, '0');
 
 const healthIssueValue = (raw) => {
   const v = String(raw || '').trim();
   if (!v) return 'None';
+  if (/^(no|n|nil|none|no issues|n1)$/i.test(v)) return 'None';
   return v;
 };
 
-const memberStatusFor = (expiryDate) => {
-  if (!expiryDate) return 'active';
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const expiry = new Date(expiryDate);
-  expiry.setHours(0, 0, 0, 0);
-  return expiry < today ? 'expired' : 'active';
+const monthsValue = (raw) => {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0 || n > 24) return 1;
+  return Math.round(n);
+};
+
+const addMonths = (date, months) => {
+  const d = new Date(date);
+  d.setMonth(d.getMonth() + months);
+  return d;
+};
+
+const photoBuffer = (photo) => {
+  if (!photo) return null;
+  if (Buffer.isBuffer(photo)) return photo;
+  if (photo instanceof Uint8Array) return Buffer.from(photo);
+  if (typeof photo === 'string') return Buffer.from(photo, 'utf8');
+  return null;
 };
 
 const savePhoto = (photo, gymId, memberCode) => {
-  if (!photo) return null;
-  const raw = typeof photo === 'string' ? photo : Buffer.isBuffer(photo) ? photo.toString('utf8') : String(photo);
+  const rawBuf = photoBuffer(photo);
+  if (!rawBuf || rawBuf.length < 32) return null;
+  const raw = rawBuf.toString('utf8');
   const match = raw.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s);
   let ext = '.jpg';
   let buffer;
@@ -80,10 +95,13 @@ const savePhoto = (photo, gymId, memberCode) => {
     if (mime.includes('png')) ext = '.png';
     else if (mime.includes('webp')) ext = '.webp';
     else if (mime.includes('gif')) ext = '.gif';
-    else if (mime.includes('jpeg') || mime.includes('jpg')) ext = '.jpg';
     buffer = Buffer.from(match[2], 'base64');
-  } else if (/^[A-Za-z0-9+/=\s]+$/.test(raw.slice(0, 200)) && raw.length > 200) {
-    buffer = Buffer.from(raw, 'base64');
+  } else if (rawBuf[0] === 0x89 && rawBuf[1] === 0x50) {
+    ext = '.png';
+    buffer = rawBuf;
+  } else if (rawBuf[0] === 0xff && rawBuf[1] === 0xd8) {
+    ext = '.jpg';
+    buffer = rawBuf;
   } else {
     return null;
   }
@@ -92,30 +110,40 @@ const savePhoto = (photo, gymId, memberCode) => {
   const folder = 'members';
   const dir = path.join(uploadRoot(), folder);
   ensureDir(dir);
-  const filename = `${gymId}-${memberCode.replace(/[^a-zA-Z0-9_-]/g, '')}-${Date.now()}${ext}`;
+  const safeCode = String(memberCode).replace(/[^a-zA-Z0-9_-]/g, '') || 'member';
+  const filename = `${gymId}-${safeCode}-${Date.now()}${ext}`;
   fs.writeFileSync(path.join(dir, filename), buffer);
   return toPublicPath(folder, filename);
-};
-
-const pickPlan = (plans, months) => {
-  const m = Number(months) || 1;
-  if (m >= 12) return plans.find((p) => /year/i.test(p.name)) || plans[0];
-  if (m >= 3) return plans.find((p) => /quarter/i.test(p.name)) || plans[0];
-  return plans.find((p) => /month/i.test(p.name)) || plans[0];
 };
 
 const buildRemarks = (row) => {
   const parts = [];
   if (row.bloodGroup) parts.push(`Blood group: ${String(row.bloodGroup).trim()}`);
-  if (row.age != null) parts.push(`Age (source): ${row.age}`);
-  if (row.months != null) parts.push(`Plan months (source): ${row.months}`);
-  if (row.amount != null) parts.push(`Amount (source): ${row.amount}`);
-  if (row.lastPaid != null) {
-    const lp = parseDate(row.lastPaid);
-    if (lp) parts.push(`Last paid (source): ${lp.toISOString().slice(0, 10)}`);
-  }
+  if (row.age != null && row.age !== '') parts.push(`Age: ${row.age}`);
   if (row.registrationID) parts.push(`Legacy ID: ${row.registrationID}`);
-  return parts.length ? parts.join(' | ') : null;
+  return parts.length ? parts.join(' | ') : '';
+};
+
+const ensurePlan = async (MembershipPlan, months, cache) => {
+  if (cache.has(months)) return cache.get(months);
+  const plans = await MembershipPlan.find({ status: 'active' });
+  let plan = null;
+  if (months === 1) plan = plans.find((p) => p.durationValue === 1 && /month/i.test(p.durationUnit));
+  else if (months === 3) plan = plans.find((p) => p.durationValue === 3 && /month/i.test(p.durationUnit));
+  else plan = plans.find((p) => Number(p.durationValue) === months && /month/i.test(p.durationUnit));
+  if (!plan) {
+    const price = months === 1 ? 600 : months === 3 ? 1500 : months * 600;
+    plan = await MembershipPlan.create({
+      name: months === 1 ? 'Monthly' : `${months} Months`,
+      durationValue: months,
+      durationUnit: 'month',
+      price,
+      description: `${months} month access`,
+      status: 'active',
+    });
+  }
+  cache.set(months, plan);
+  return plan;
 };
 
 async function main() {
@@ -124,37 +152,51 @@ async function main() {
   }
 
   await connectPlatform();
-  const gym = await Gym().findOne({ status: 'active' }).sort({ createdAt: 1 });
-  if (!gym) throw new Error('No active gym found in MongoDB');
+  const gym = await Gym().findOne({ slug: GYM_SLUG, status: 'active' });
+  if (!gym) throw new Error('Endurance Fitness Club was not found');
 
   await runWithGym(gym._id, () => importIntoGym(gym));
 }
 
 async function importIntoGym(gym) {
-  const connection = await getGymConnection(gym._id);
+  const connection = await getGymConnection();
   const models = registerGymModels(connection);
-  const branch = await models.Branch.findOne({ status: 'active' }).sort({ createdAt: 1 });
-  if (!branch) throw new Error('No active branch found for gym');
-  const membershipPlans = await models.MembershipPlan.find({ status: 'active' }).sort({ price: 1 });
+  let branch = await models.Branch.findOne({}).sort({ createdAt: 1 });
+  if (!branch) throw new Error('No branch found for Endurance Fitness Club');
+  if (branch.status !== 'active') {
+    branch.status = 'active';
+    await branch.save();
+    console.log(`Activated branch ${branch.name}`);
+  }
 
-  console.log(`Importing into gym="${gym.name}" branch="${branch.name}" (${branch.branchCode})`);
-
-  const existing = await models.Member.find({}).select('name phone memberCode');
-  const seen = new Set(existing.map((m) => dupKey(m.name, m.phone)));
-  let nextCode = existing.length + 1;
-
-  const sqlite = new Database(sqlitePath, { readonly: true, fileMustExist: true });
+  const sqlite = new DatabaseSync(sqlitePath, { readOnly: true });
   const rows = sqlite
     .prepare(
       `SELECT registrationID, name, phoneno, age, height, amount, weight, admissionDate,
               months, healthIssues, status, photo, renewalDate, lastPaid, DOB, bloodGroup
        FROM Students
-       ORDER BY admissionDate ASC, name ASC`
+       ORDER BY name ASC`
+    )
+    .all();
+  const users = sqlite.prepare('SELECT UID, Username FROM Users').all();
+  const userNames = new Map(users.map((u) => [String(u.UID), String(u.Username || '').trim() || 'Staff']));
+  const transactions = sqlite
+    .prepare(
+      `SELECT TransactionID, RegistrationID, Amount, Months, UserID, createdAt
+       FROM Transactions
+       ORDER BY createdAt ASC`
     )
     .all();
 
+  const existing = await models.Member.find({}).select('name phone memberCode membershipId');
+  const codes = new Set(existing.map((m) => String(m.memberCode)));
+  const memberByCode = new Map();
+  for (const member of existing) memberByCode.set(String(member.memberCode), member);
+
+  console.log(`Importing into gym="${gym.name}" branch="${branch.name}"`);
   console.log(`SQLite Students: ${rows.length}; existing members: ${existing.length}`);
 
+  const planCache = new Map();
   let inserted = 0;
   let skippedDup = 0;
   let skippedInvalid = 0;
@@ -163,34 +205,38 @@ async function importIntoGym(gym) {
 
   for (const row of rows) {
     const name = String(row.name || '').trim();
-    const phone = normalizePhone(row.phoneno);
-    if (!name || !phone) {
+    const registrationID = String(row.registrationID || '').trim();
+    let phone = normalizePhone(row.phoneno);
+    if (!phone) phone = `LEGACY-${registrationID || inserted + 1}`;
+    if (!name || !registrationID) {
       skippedInvalid += 1;
       continue;
     }
 
-    const key = dupKey(name, phone);
-    if (seen.has(key)) {
+    if (codes.has(registrationID)) {
       skippedDup += 1;
+      const existingMember = await models.Member.findOne({ memberCode: registrationID });
+      if (existingMember) memberByCode.set(registrationID, existingMember);
       continue;
     }
 
-    const joiningDate = parseDate(row.admissionDate) || new Date();
-    const expiryDate = parseDate(row.renewalDate) || joiningDate;
+    const months = monthsValue(row.months);
+    const lastPaid = parseDate(row.lastPaid);
+    const joiningDate = parseDate(row.admissionDate) || lastPaid || parseDate(row.renewalDate) || new Date();
+    const expiryDate = parseDate(row.renewalDate) || addMonths(lastPaid || joiningDate, months);
     const dateOfBirth = parseDate(row.DOB);
-    const memberCode = `MEM-${pad(nextCode)}`;
-    nextCode += 1;
+    const memberCode = registrationID;
 
     let profilePhoto = null;
     try {
       profilePhoto = savePhoto(row.photo, gym._id, memberCode);
       if (profilePhoto) photoSaved += 1;
     } catch (err) {
-      console.warn(`Photo save failed for ${name}:`, err.message);
+      console.warn(`Photo save failed for ${registrationID}:`, err.message);
     }
 
-    const status = memberStatusFor(expiryDate);
-    const plan = pickPlan(membershipPlans, row.months);
+    const status = computeMembershipStatus(expiryDate);
+    const plan = await ensurePlan(models.MembershipPlan, months, planCache);
 
     try {
       const member = await models.Member.create({
@@ -201,47 +247,112 @@ async function importIntoGym(gym) {
         email: null,
         dateOfBirth,
         gender: '',
-        address: null,
-        emergencyContact: null,
+        address: '',
+        emergencyContact: '',
         profilePhoto,
         joiningDate,
         expiryDate,
         status,
-        height: row.height != null && row.height !== '' ? String(row.height) : null,
-        weight: row.weight != null && row.weight !== '' ? String(row.weight) : null,
-        fitnessGoal: null,
+        height: row.height != null && row.height !== '' ? String(row.height) : '',
+        weight: row.weight != null && row.weight !== '' ? String(row.weight) : '',
+        fitnessGoal: '',
         healthIssue: healthIssueValue(row.healthIssues),
         remarks: buildRemarks(row),
         reminderLog: [],
       });
 
-      if (plan) {
-        const membership = await models.Membership.create({
-          memberId: member._id,
-          branchId: branch._id,
-          membershipPlanId: plan._id,
-          startDate: joiningDate,
-          expiryDate,
-          status: status === 'expired' ? 'expired' : 'active',
-        });
-        member.membershipId = membership._id;
-        await member.save();
-      }
+      const membership = await models.Membership.create({
+        memberId: member._id,
+        branchId: branch._id,
+        membershipPlanId: plan._id,
+        startDate: lastPaid || joiningDate,
+        expiryDate,
+        status: status === 'expired' ? 'expired' : 'active',
+      });
+      member.membershipId = membership._id;
+      await member.save();
 
-      seen.add(key);
+      codes.add(memberCode);
+      memberByCode.set(registrationID, member);
       inserted += 1;
-      if (inserted % 50 === 0) {
-        console.log(`… inserted ${inserted}/${rows.length}`);
-      }
+      if (inserted % 50 === 0) console.log(`… members inserted ${inserted}/${rows.length}`);
     } catch (err) {
       errors += 1;
-      console.error(`Failed ${name} (${phone}):`, err.message);
+      console.error(`Failed ${registrationID}:`, err.message);
+    }
+  }
+
+  const existingPayments = await models.MembershipPayment.find({
+    billNumber: { $regex: '^LEGACY-' },
+  }).select('billNumber');
+  const importedBills = new Set(existingPayments.map((p) => p.billNumber));
+
+  let paymentsInserted = 0;
+  let paymentsSkipped = 0;
+  let paymentsOrphan = 0;
+  let paymentErrors = 0;
+
+  for (const tx of transactions) {
+    const registrationID = String(tx.RegistrationID || '').trim();
+    const member = memberByCode.get(registrationID);
+    if (!member) {
+      paymentsOrphan += 1;
+      continue;
+    }
+    const billNumber = `LEGACY-${tx.TransactionID}`;
+    if (importedBills.has(billNumber)) {
+      paymentsSkipped += 1;
+      continue;
+    }
+    const amount = Number(tx.Amount);
+    const paidAt = parseDate(tx.createdAt) || new Date();
+    const collector = userNames.get(String(tx.UserID)) || 'Staff';
+    try {
+      await models.MembershipPayment.create({
+        memberId: member._id,
+        membershipId: member.membershipId || null,
+        branchId: branch._id,
+        method: 'cash',
+        amount: Number.isFinite(amount) ? Math.max(0, amount) : 0,
+        reference: String(tx.TransactionID),
+        notes: `Imported payment. Collected by ${collector}. Plan months: ${tx.Months || 1}`,
+        paidAt,
+        recordedByRole: 'OWNER',
+        billNumber,
+        memberSnapshot: {
+          name: member.name,
+          memberCode: member.memberCode,
+          phone: member.phone,
+          planName: `${monthsValue(tx.Months)} month`,
+        },
+      });
+      importedBills.add(billNumber);
+      paymentsInserted += 1;
+      if (paymentsInserted % 500 === 0) console.log(`… payments inserted ${paymentsInserted}`);
+    } catch (err) {
+      paymentErrors += 1;
+      console.error(`Payment ${tx.TransactionID} failed:`, err.message);
     }
   }
 
   sqlite.close();
+  const memberCount = await models.Member.countDocuments();
+  const paymentCount = await models.MembershipPayment.countDocuments();
   console.log('\nDone');
-  console.log({ inserted, skippedDup, skippedInvalid, photoSaved, errors, totalSource: rows.length });
+  console.log({
+    inserted,
+    skippedDup,
+    skippedInvalid,
+    photoSaved,
+    errors,
+    totalSourceMembers: rows.length,
+    paymentsInserted,
+    paymentsSkipped,
+    paymentsOrphan,
+    paymentErrors,
+    memberCount,
+    paymentCount,
+  });
 }
 
 main()

@@ -11,6 +11,7 @@ import {
   MoreHorizontal,
   Bell,
   MessageSquare,
+  Cake,
 } from 'lucide-react';
 
 export const ownerPrimaryTabs = [
@@ -22,6 +23,7 @@ export const ownerPrimaryTabs = [
 ];
 
 export const ownerMoreLinks = [
+  { to: '/owner/birthdays', label: 'Birthdays', icon: Cake },
   { to: '/owner/memberships/plans', label: 'Membership plans', icon: CreditCard },
   { to: '/owner/payments', label: 'Payments', icon: CreditCard },
   { to: '/owner/branches', label: 'Branches', icon: Building2 },
@@ -42,6 +44,7 @@ export const trainerPrimaryTabs = [
 ];
 
 export const trainerMoreLinks = [
+  { to: '/trainer/birthdays', label: 'Birthdays', icon: Cake },
   { to: '/trainer/alerts/send', label: 'Send alert', icon: Bell },
   { to: '/trainer/alerts/sent', label: 'Sent alerts', icon: MessageSquare },
   { to: '/trainer/profile', label: 'Profile', icon: Settings },

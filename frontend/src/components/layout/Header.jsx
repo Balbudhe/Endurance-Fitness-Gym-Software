@@ -7,6 +7,7 @@ import { useTrainerShift } from '../../context/TrainerShiftContext';
 import ThemeToggle from '../common/ThemeToggle';
 import OwnerNotificationBell from './OwnerNotificationBell';
 import AuthImage from '../common/AuthImage';
+import BrandLogo from '../brand/BrandLogo';
 import { initials } from '../../utils/format';
 import { haptic } from '../../utils/haptics';
 
@@ -16,6 +17,7 @@ const crumbLabel = (segment) => {
     trainer: 'Trainer',
     dashboard: 'Dashboard',
     members: 'Members',
+    birthdays: 'Birthdays',
     active: 'Active',
     expiring: 'Expiring',
     expired: 'Expired',
@@ -88,6 +90,10 @@ export default function Header({ onMenu, mobileApp = false }) {
               <Menu size={18} />
             </button>
           ) : null}
+          <BrandLogo
+            variant="mark"
+            className="h-9 w-9 shrink-0 rounded-lg bg-black object-contain ring-1 ring-[#d4af37]/35 lg:hidden"
+          />
           <div className="min-w-0">
             <p className="truncate text-sm font-medium tracking-tight text-[var(--text-primary)]">
               {crumb}
@@ -128,7 +134,7 @@ export default function Header({ onMenu, mobileApp = false }) {
           ) : null}
 
           <div className="flex items-center gap-1.5">
-            <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-brand-500/15 text-xs font-semibold text-brand-600 dark:text-brand-400">
+            <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-[#d4af37]/15 text-xs font-semibold text-[#8a6a16] ring-1 ring-[#d4af37]/30 dark:text-[#d4af37]">
               {user?.profilePhoto ? (
                 <AuthImage src={user.profilePhoto} alt={user?.name || 'Profile'} className="h-full w-full object-cover" />
               ) : (

@@ -10,6 +10,7 @@ const { closeAllGymConnections } = require('./config/databaseManager');
 const { ensureDir, uploadRoot } = require('./config/cloudStorage');
 const { startMembershipReminderJob } = require('./jobs/membershipReminders');
 const { startAttendanceFinalizerJob } = require('./jobs/attendanceFinalizer');
+const { startBirthdayWishJob } = require('./jobs/birthdayWishes');
 
 const app = express();
 
@@ -30,7 +31,9 @@ app.use(express.urlencoded({ extended: true }));
 app.use((req, res, next) => {
   const originalJson = res.json.bind(res);
   res.json = (body) => {
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    if (!res.getHeader('Content-Type')) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    }
     return originalJson(body);
   };
   next();
@@ -46,6 +49,7 @@ app.use('/api/trainers', require('./routes/trainerRoutes'));
 app.use('/api/membership-plans', require('./routes/membershipPlanRoutes'));
 app.use('/api/memberships', require('./routes/membershipRoutes'));
 app.use('/api/payments', require('./routes/paymentRoutes'));
+app.use('/api/bills', require('./routes/billRoutes'));
 app.use('/api/trainer-attendance', require('./routes/attendanceRoutes'));
 app.use('/api/reports', require('./routes/reportRoutes'));
 app.use('/api/settings', require('./routes/settingsRoutes'));
@@ -74,6 +78,7 @@ const start = async () => {
     console.log(`Gym SaaS API running on port ${PORT}`);
     startMembershipReminderJob();
     startAttendanceFinalizerJob();
+    startBirthdayWishJob();
   });
 };
 

@@ -55,7 +55,7 @@ export default function ResetPassword() {
       title="Set new password"
       subtitle="Choose a new password for your account."
       footer={
-        <Link className="font-medium text-brand-700" to="/login">
+        <Link className="font-medium text-brand-700 dark:text-[#d4af37]" to="/login">
           Back to sign in
         </Link>
       }
@@ -80,7 +80,7 @@ export default function ResetPassword() {
         <button
           type="submit"
           disabled={submitting}
-          className="min-h-12 w-full rounded-2xl bg-slate-900 py-3 text-sm font-semibold text-white"
+          className="min-h-12 w-full rounded-2xl bg-[#0c0c0c] py-3 text-sm font-semibold text-[#f3e6c0] ring-1 ring-[#d4af37]/45"
         >
           {submitting ? 'Updating...' : 'Update password'}
         </button>

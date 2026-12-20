@@ -86,69 +86,15 @@ const isOutsideGeofence = (anchorLocation, currentLocation, geofenceMeters = GEO
 const isOutsideCheckInArea = (checkInLocation, currentLocation, geofenceMeters = GEOFENCE_METERS) =>
   isOutsideGeofence(checkInLocation, currentLocation, geofenceMeters);
 
-const extractCoordsFromMapsText = (text = '') => {
-  const value = String(text || '').trim();
-  if (!value) return null;
-
-  const patterns = [
-    /[?&](?:q|query|ll)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/i,
-    /@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/,
-    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/i,
-    /\/place\/[^/]*\/(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/i,
-    /(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/,
-  ];
-
-  for (const pattern of patterns) {
-    const match = value.match(pattern);
-    if (!match) continue;
-    const lat = parseCoordinate(match[1]);
-    const lng = parseCoordinate(match[2]);
-    if (lat == null || lng == null) continue;
-    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
-    return { lat, lng };
-  }
-  return null;
-};
-
-const resolveShortMapsUrl = async (url) => {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const response = await fetch(url, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: { 'User-Agent': 'GymSoftwareWebsite/1.0 (branch-location)' },
-    });
-    return response.url || url;
-  } catch {
-    return url;
-  } finally {
-    clearTimeout(timer);
-  }
-};
+const {
+  extractCoordsFromMapsText,
+  parseGoogleMapsUrl,
+} = require('./googleMapsUrl');
 
 const mapsUrl = (location) =>
   location?.lat != null && location?.lng != null
     ? `https://maps.google.com/?q=${location.lat},${location.lng}`
     : '';
-
-const parseGoogleMapsUrl = async (rawUrl = '') => {
-  const input = String(rawUrl || '').trim();
-  if (!input) return null;
-
-  let resolved = input;
-  if (/maps\.app\.goo\.gl|goo\.gl\/maps/i.test(input)) {
-    resolved = await resolveShortMapsUrl(input);
-  }
-
-  const coords = extractCoordsFromMapsText(resolved) || extractCoordsFromMapsText(input);
-  if (!coords) return null;
-  return {
-    ...coords,
-    mapsUrl: input,
-  };
-};
 
 const parseBranchLocation = async (body = {}) => {
   const nested = body.location && typeof body.location === 'object' ? body.location : null;

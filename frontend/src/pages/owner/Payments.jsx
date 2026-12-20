@@ -15,6 +15,7 @@ import FormField from '../../components/forms/FormField';
 import Badge from '../../components/common/Badge';
 import MobileCard, { MobileCardHeader, MobileCardMeta } from '../../components/mobile/MobileCard';
 import { formatDateTime } from '../../utils/format';
+import BillSharePanel from '../../components/payments/BillSharePanel';
 
 const methodBadge = (method) =>
   method === 'online' ? <Badge tone="blue">Online</Badge> : <Badge tone="green">Cash</Badge>;
@@ -32,6 +33,9 @@ export default function OwnerPayments() {
   const [page, setPage] = useState(1);
   const [members, setMembers] = useState([]);
   const [open, setOpen] = useState(false);
+  const [bill, setBill] = useState(null);
+  const [billEmailNotice, setBillEmailNotice] = useState(false);
+  const [billBusy, setBillBusy] = useState('');
   const [filters, setFilters] = useState({ method: '', from: '', to: '' });
   const form = useForm({
     defaultValues: { paidAt: new Date().toISOString().slice(0, 10), paymentMethod: 'cash' },
@@ -69,12 +73,30 @@ export default function OwnerPayments() {
     api.get('/members', { params: { limit: 100 } }).then(({ data }) => setMembers(data.items || []));
   }, [selectedBranch]);
 
+  const openBill = async (row) => {
+    setBillBusy(row._id);
+    try {
+      const { data } = await api.get(`/payments/${row._id}/bill-info`);
+      setBillEmailNotice(false);
+      setBill(data.bill);
+      if (!row.billNumber) load();
+    } catch (error) {
+      toast.push(error.response?.data?.message || error.message || 'Could not open bill', 'error');
+    } finally {
+      setBillBusy('');
+    }
+  };
+
   const savePayment = async (values) => {
     try {
-      await api.post('/payments', values);
-      toast.push('Payment recorded');
+      const { data } = await api.post('/payments', values);
+      toast.push(data.bill?.billNumber ? `Payment recorded · ${data.bill.billNumber}` : 'Payment recorded');
       setOpen(false);
       form.reset({ paidAt: new Date().toISOString().slice(0, 10), paymentMethod: 'cash' });
+      if (data.bill) {
+        setBillEmailNotice(Boolean(data.bill.emailSent));
+        setBill(data.bill);
+      }
       load();
     } catch (error) {
       toast.push(error.response?.data?.message || 'Could not record payment', 'error');
@@ -171,8 +193,12 @@ export default function OwnerPayments() {
             mobileRender={(r) => (
               <MobileCard>
                 <MobileCardHeader
-                  title={r.memberId?.name || '—'}
-                  subtitle={r.memberId?.memberCode ? `${r.memberId.memberCode} · ${r.memberId?.phone || '—'}` : r.memberId?.phone || undefined}
+                  title={r.memberId?.name || r.memberSnapshot?.name || 'Deleted member'}
+                  subtitle={
+                    r.memberId?.memberCode || r.memberSnapshot?.memberCode
+                      ? `${r.memberId?.memberCode || r.memberSnapshot?.memberCode} · ${r.memberId?.phone || r.memberSnapshot?.phone || '—'}`
+                      : r.memberId?.phone || r.memberSnapshot?.phone || undefined
+                  }
                   meta={methodBadge(r.method)}
                 />
                 <MobileCardMeta
@@ -180,16 +206,25 @@ export default function OwnerPayments() {
                     { label: 'Amount', value: money(r.amount) },
                     { label: 'Date', value: formatDateTime(r.paidAt || r.createdAt) },
                     { label: 'Branch', value: r.branchId?.name },
+                    { label: 'Bill', value: r.billNumber || 'Create on download' },
                     { label: 'Collected by', value: r.collectedBy || (r.recordedByRole === 'TRAINER' ? r.createdByTrainerId?.name || 'Trainer' : 'Admin') },
                   ]}
                 />
+                <button
+                  type="button"
+                  className="mt-3 text-sm font-medium text-brand-700"
+                  disabled={billBusy === r._id}
+                  onClick={() => openBill(r)}
+                >
+                  {billBusy === r._id ? 'Opening…' : 'Open bill'}
+                </button>
               </MobileCard>
             )}
             columns={[
               { key: 'date', header: 'Date', render: (r) => formatDateTime(r.paidAt || r.createdAt) },
-              { key: 'member', header: 'Member', render: (r) => r.memberId?.name || '—' },
-              { key: 'code', header: 'Member ID', render: (r) => r.memberId?.memberCode || '—' },
-              { key: 'phone', header: 'Phone', render: (r) => r.memberId?.phone || '—' },
+              { key: 'member', header: 'Member', render: (r) => r.memberId?.name || r.memberSnapshot?.name || 'Deleted member' },
+              { key: 'code', header: 'Member ID', render: (r) => r.memberId?.memberCode || r.memberSnapshot?.memberCode || '—' },
+              { key: 'phone', header: 'Phone', render: (r) => r.memberId?.phone || r.memberSnapshot?.phone || '—' },
               { key: 'branch', header: 'Branch', render: (r) => r.branchId?.name || '—' },
               { key: 'method', header: 'Cash / Online', render: (r) => methodBadge(r.method) },
               { key: 'amount', header: 'Amount', render: (r) => money(r.amount) },
@@ -202,11 +237,42 @@ export default function OwnerPayments() {
                   r.collectedBy ||
                   (r.recordedByRole === 'TRAINER' ? r.createdByTrainerId?.name || 'Trainer' : 'Admin'),
               },
+              {
+                key: 'bill',
+                header: 'Bill',
+                render: (r) => (
+                  <button
+                    type="button"
+                    className="text-sm font-medium text-brand-700"
+                    onClick={() => openBill(r)}
+                  >
+                    View
+                  </button>
+                ),
+              },
             ]}
           />
           <Pagination pagination={pagination} onPage={setPage} />
         </>
       )}
+
+      <Modal open={!!bill} title="Membership bill" onClose={() => { setBill(null); setBillEmailNotice(false); }}>
+        <BillSharePanel
+          bill={bill}
+          showEmailNotice={billEmailNotice}
+          onDone={() => {
+            setBill(null);
+            setBillEmailNotice(false);
+          }}
+          doneLabel="Close"
+          onResend={async () => {
+            const { data } = await api.post(`/payments/${bill.paymentId}/bill/send`);
+            setBillEmailNotice(Boolean(data.bill?.emailSent));
+            setBill(data.bill);
+            toast.push('Bill sent again');
+          }}
+        />
+      </Modal>
 
       <Modal open={open} title="Record payment" onClose={() => setOpen(false)}>
         <form className="space-y-3" onSubmit={form.handleSubmit(savePayment)}>

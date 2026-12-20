@@ -98,7 +98,7 @@ function ListEmpty({ message }) {
 
 export default function OwnerDashboard() {
   const { user } = useAuth();
-  const { selectedBranch, currentBranch } = useBranch();
+  const { selectedBranch, currentBranch, branches } = useBranch();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
@@ -138,7 +138,11 @@ export default function OwnerDashboard() {
   const recentAttendance = data.recentAttendance || [];
   const firstName = (user?.name || 'there').split(' ')[0];
   const branchLabel =
-    selectedBranch === 'ALL' ? 'All branches' : currentBranch?.name || 'Selected branch';
+    branches.length === 0
+      ? 'No branch yet'
+      : selectedBranch === 'ALL'
+        ? 'All branches'
+        : currentBranch?.name || 'Selected branch';
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -165,13 +169,30 @@ export default function OwnerDashboard() {
           </Link>
           <Link
             to="/owner/admissions/new"
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-brand-400"
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-brand-600"
           >
             <UserPlus size={16} />
             New admission
           </Link>
         </div>
       </div>
+
+      {branches.length === 0 ? (
+        <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-brand-200 bg-brand-50 px-4 py-4 sm:flex-row sm:items-center sm:justify-between dark:border-brand-500/30 dark:bg-brand-500/10">
+          <div>
+            <p className="text-sm font-semibold text-slate-900 dark:text-[var(--text-primary)]">Add your first branch</p>
+            <p className="mt-1 text-sm text-slate-600 dark:text-[var(--text-muted)]">
+              Create a branch before adding trainers or admitting members.
+            </p>
+          </div>
+          <Link
+            to="/owner/branches"
+            className="inline-flex items-center justify-center rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white"
+          >
+            Add branch
+          </Link>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-4 gap-3">
         <KpiCard

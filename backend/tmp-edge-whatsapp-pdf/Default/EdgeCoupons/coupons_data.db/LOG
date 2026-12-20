@@ -1,0 +1,5 @@
+2026/12/19-23:08:03.656 6090 Creating DB E:\SwarajyaDigital\Project\Gym-Software-Website\backend\tmp-edge-whatsapp-pdf\Default\EdgeCoupons/coupons_data.db since it was missing.
+2026/12/19-23:08:03.660 6090 Reusing MANIFEST E:\SwarajyaDigital\Project\Gym-Software-Website\backend\tmp-edge-whatsapp-pdf\Default\EdgeCoupons/coupons_data.db/MANIFEST-000001
+2026/12/19-23:08:04.361 4a04 Level-0 table #5: started
+2026/12/19-23:08:04.365 4a04 Level-0 table #5: 683284 bytes OK
+2026/12/19-23:08:04.367 4a04 Delete type=0 #3

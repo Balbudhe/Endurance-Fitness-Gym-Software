@@ -79,7 +79,7 @@ export default function SentAlerts() {
         </div>
         <Link
           to={`${basePath}/send`}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-400"
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-brand-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-600"
         >
           <Plus size={16} />
           New alert

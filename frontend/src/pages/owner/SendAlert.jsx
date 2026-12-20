@@ -8,6 +8,7 @@ import { useBranch } from '../../context/BranchContext';
 import { useToast } from '../../context/ToastContext';
 import Skeleton from '../../components/common/Skeleton';
 import Modal from '../../components/common/Modal';
+import EmailDeliveryNotice from '../../components/common/EmailDeliveryNotice';
 import WhatsAppQueue from '../../components/alerts/WhatsAppQueue';
 import { cn, formatDate, initials } from '../../utils/format';
 
@@ -57,6 +58,8 @@ export default function SendAlert() {
   const [whatsappQueue, setWhatsappQueue] = useState([]);
   const [whatsappAutoSent, setWhatsappAutoSent] = useState(0);
   const [showWhatsappStep, setShowWhatsappStep] = useState(false);
+  const [emailNoticeOpen, setEmailNoticeOpen] = useState(false);
+  const [pendingAlertFinish, setPendingAlertFinish] = useState(null);
   const [audienceOpen, setAudienceOpen] = useState(false);
   const [audienceCoords, setAudienceCoords] = useState({ top: 0, left: 0, width: 0 });
   const audienceRef = useRef(null);
@@ -262,13 +265,21 @@ export default function SendAlert() {
         data.failedCount && !data.deliveredCount && !queue.length ? 'error' : 'success'
       );
       setChannelPickerOpen(false);
-      if (queue.length) {
-        setWhatsappQueue(queue);
-        setWhatsappAutoSent(autoSent);
-        setShowWhatsappStep(true);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+      const finish = () => {
+        if (queue.length) {
+          setWhatsappQueue(queue);
+          setWhatsappAutoSent(autoSent);
+          setShowWhatsappStep(true);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          navigate(sentPath);
+        }
+      };
+      if (channel !== 'whatsapp' && Number(data.emailDeliveredCount || 0) > 0) {
+        setPendingAlertFinish(() => finish);
+        setEmailNoticeOpen(true);
       } else {
-        navigate(sentPath);
+        finish();
       }
     } catch (error) {
       toast.push(error.response?.data?.message || 'Could not send alert', 'error');
@@ -480,7 +491,7 @@ export default function SendAlert() {
                       checked={checked}
                       onChange={() => toggleMember(id)}
                     />
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-violet-500/20 to-fuchsia-500/20 text-xs font-semibold text-brand-600 dark:text-brand-300">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#d4af37]/15 text-xs font-semibold text-brand-700 dark:text-brand-300">
                       {initials(m.name)}
                     </div>
                     <div className="min-w-0 flex-1">
@@ -580,7 +591,7 @@ export default function SendAlert() {
           type="button"
           disabled={sending || !selectedIds.length}
           onClick={openChannelPicker}
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-500 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-400 disabled:opacity-50"
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-brand-500 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-600 disabled:opacity-50"
         >
           {sending ? <Loader2 size={16} className="animate-spin" /> : <Bell size={16} />}
           Send alert ({selectedIds.length})
@@ -629,6 +640,14 @@ export default function SendAlert() {
           })}
         </div>
       </Modal>
+      <EmailDeliveryNotice
+        open={emailNoticeOpen}
+        onClose={() => {
+          setEmailNoticeOpen(false);
+          pendingAlertFinish?.();
+          setPendingAlertFinish(null);
+        }}
+      />
     </div>
   );
 }

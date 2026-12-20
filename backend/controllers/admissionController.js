@@ -21,5 +21,9 @@ exports.listAdmissions = asyncHandler(async (req, res) => {
 
 exports.createAdmission = asyncHandler(async (req, res) => {
   const item = await createAdmission(req);
-  res.status(201).json({ item });
+  res.status(201).json({
+    item,
+    bill: req.welcomeDelivery?.bill || req.billDelivery || null,
+    welcome: req.welcomeDelivery || null,
+  });
 });

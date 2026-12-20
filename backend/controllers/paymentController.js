@@ -12,9 +12,10 @@ const {
   monthRangeIst,
 } = require('../utils/dates');
 const { paymentsEnabled, parsePaymentMethod, parseAmount, withCollector } = require('../services/paymentService');
+const { safeIssueAndDeliverMembershipBill } = require('../services/billService');
 
 const populatePayment = [
-  { path: 'memberId', select: 'name memberCode phone' },
+  { path: 'memberId', select: 'name memberCode phone email' },
   { path: 'membershipId', select: 'startDate expiryDate status' },
   { path: 'branchId', select: 'name branchCode' },
   { path: 'createdByTrainerId', select: 'name' },
@@ -205,5 +206,6 @@ exports.createPayment = asyncHandler(async (req, res) => {
   });
 
   const populated = await req.models.MembershipPayment.findById(item._id).populate(populatePayment);
-  res.status(201).json({ item: withCollector(populated) });
+  const bill = await safeIssueAndDeliverMembershipBill(req, item._id);
+  res.status(201).json({ item: withCollector(populated), bill });
 });

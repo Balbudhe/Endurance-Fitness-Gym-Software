@@ -93,7 +93,7 @@ const textToSimpleHtml = (text) => {
 </html>`;
 };
 
-const sendMail = async ({ to, subject, html, text, fromName, replyTo }) => {
+const sendMail = async ({ to, subject, html, text, fromName, replyTo, attachments }) => {
   const mailer = getTransporter();
   const fromAddress = smtpFromAddress();
   const cleanSubject = sanitizeForEmail(subject).slice(0, 120) || 'Message from your gym';
@@ -114,6 +114,7 @@ const sendMail = async ({ to, subject, html, text, fromName, replyTo }) => {
     html: cleanHtml,
     textEncoding: 'base64',
     encoding: 'utf-8',
+    attachments: Array.isArray(attachments) ? attachments : undefined,
   });
 
   lastSentAt = Date.now();

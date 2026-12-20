@@ -15,5 +15,6 @@ router.get('/:id/overview', controller.branchOverview);
 router.get('/:id', controller.getBranch);
 router.put('/:id', controller.updateBranch);
 router.patch('/:id/status', controller.deactivateBranch);
+router.delete('/:id', controller.deleteBranch);
 
 module.exports = router;

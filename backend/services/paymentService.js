@@ -33,7 +33,11 @@ const assertPaymentInput = (req, planPrice = 0) => {
 const createMembershipPayment = async (req, { member, membership, plan }) => {
   const payload = assertPaymentInput(req, plan?.price || 0);
   if (!payload) return null;
-  return req.models.MembershipPayment.create({
+  return savePaymentAndBill(req, { member, membership, payload });
+};
+
+const savePaymentAndBill = async (req, { member, membership, payload }) => {
+  const payment = await req.models.MembershipPayment.create({
     memberId: member._id,
     membershipId: membership?._id || member.membershipId || null,
     branchId: member.branchId,
@@ -45,6 +49,26 @@ const createMembershipPayment = async (req, { member, membership, plan }) => {
     recordedByUserId: req.user.userId,
     recordedByRole: req.user.role,
     createdByTrainerId: req.user.role === 'TRAINER' ? req.user.trainerId : null,
+  });
+  const { safeIssueAndDeliverMembershipBill } = require('./billService');
+  req.billDelivery = await safeIssueAndDeliverMembershipBill(req, payment._id);
+  return payment;
+};
+
+const createAdmissionReceipt = async (req, { member, membership, plan }) => {
+  const existing = await createMembershipPayment(req, { member, membership, plan });
+  if (existing) return existing;
+
+  return savePaymentAndBill(req, {
+    member,
+    membership,
+    payload: {
+      method: parsePaymentMethod(req.body.paymentMethod) || 'cash',
+      amount: parseAmount(req.body.paymentAmount, plan?.price || 0),
+      reference: String(req.body.paymentReference || '').trim(),
+      notes: String(req.body.paymentNotes || '').trim(),
+      paidAt: req.body.paidAt ? new Date(req.body.paidAt) : new Date(),
+    },
   });
 };
 
@@ -72,6 +96,7 @@ module.exports = {
   paymentsEnabled,
   assertPaymentInput,
   createMembershipPayment,
+  createAdmissionReceipt,
   collectedByLabel,
   withCollector,
 };

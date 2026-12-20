@@ -98,7 +98,7 @@ exports.overview = asyncHandler(async (req, res) => {
     const mapped = withCollector(item);
     return {
       ...mapped,
-      memberName: mapped.memberId?.name || 'Member',
+      memberName: mapped.memberId?.name || mapped.memberSnapshot?.name || 'Member',
       planName: mapped.membershipId?.membershipPlanId?.name || null,
     };
   });

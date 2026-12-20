@@ -22,8 +22,8 @@ export default function Signup() {
     setSubmitting(true);
     try {
       await signup(values);
-      toast.push('Gym created. Welcome aboard.');
-      navigate('/owner/dashboard');
+      toast.push('Gym created. Add your first branch to get started.');
+      navigate('/owner/branches');
     } catch (error) {
       toast.push(error.response?.data?.message || 'Signup failed', 'error');
     } finally {
@@ -38,7 +38,7 @@ export default function Signup() {
       footer={
         <>
           Already registered?{' '}
-          <Link className="font-medium text-brand-700" to="/login">
+          <Link className="font-medium text-brand-700 dark:text-[#d4af37]" to="/login">
             Sign in
           </Link>
         </>
@@ -68,7 +68,7 @@ export default function Signup() {
         <button
           type="submit"
           disabled={submitting}
-          className="min-h-12 w-full rounded-2xl bg-slate-900 py-3 text-sm font-semibold text-white"
+          className="min-h-12 w-full rounded-2xl bg-[#0c0c0c] py-3 text-sm font-semibold text-[#f3e6c0] ring-1 ring-[#d4af37]/45"
         >
           {submitting ? 'Creating gym...' : 'Create gym'}
         </button>

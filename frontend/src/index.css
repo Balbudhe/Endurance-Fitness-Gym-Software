@@ -14,13 +14,13 @@
   --surface-muted: #f4f4f5;
   --text-primary: #000000;
   --text-muted: #000000;
-  --accent: #8b5cf6;
+  --accent: #8a6a16;
   --accent-fg: #ffffff;
-  --ring: rgba(139, 92, 246, 0.25);
+  --ring: rgba(212, 175, 55, 0.28);
   --app-glow:
-    radial-gradient(ellipse 80% 50% at 20% -10%, rgba(251, 113, 133, 0.12), transparent 50%),
-    radial-gradient(ellipse 60% 40% at 90% 0%, rgba(251, 146, 60, 0.1), transparent 45%),
-    radial-gradient(ellipse 50% 40% at 50% 100%, rgba(96, 165, 250, 0.08), transparent 50%);
+    radial-gradient(ellipse 80% 50% at 18% -10%, rgba(212, 175, 55, 0.14), transparent 52%),
+    radial-gradient(ellipse 60% 40% at 92% 0%, rgba(184, 148, 46, 0.08), transparent 46%),
+    radial-gradient(ellipse 50% 40% at 50% 100%, rgba(17, 17, 17, 0.04), transparent 50%);
 }
 
 .dark {
@@ -33,13 +33,13 @@
   --surface-muted: #18181b;
   --text-primary: #fafafa;
   --text-muted: #a1a1aa;
-  --accent: #8b5cf6;
-  --accent-fg: #ffffff;
-  --ring: rgba(139, 92, 246, 0.3);
+  --accent: #d4af37;
+  --accent-fg: #111111;
+  --ring: rgba(212, 175, 55, 0.32);
   --app-glow:
-    radial-gradient(ellipse 80% 50% at 15% -5%, rgba(244, 114, 182, 0.14), transparent 55%),
-    radial-gradient(ellipse 55% 40% at 95% 5%, rgba(251, 146, 60, 0.1), transparent 50%),
-    radial-gradient(ellipse 50% 45% at 40% 110%, rgba(99, 102, 241, 0.12), transparent 55%);
+    radial-gradient(ellipse 80% 50% at 15% -5%, rgba(212, 175, 55, 0.16), transparent 55%),
+    radial-gradient(ellipse 55% 40% at 95% 5%, rgba(184, 148, 46, 0.1), transparent 50%),
+    radial-gradient(ellipse 50% 45% at 40% 110%, rgba(212, 175, 55, 0.08), transparent 55%);
 }
 
 html,
@@ -187,6 +187,25 @@ table.data td {
 
 table.data tr:hover td {
   background: var(--surface-hover);
+}
+
+table.data th.members-actions-col,
+table.data td.members-actions-col {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: var(--surface-card);
+  border-left: 1px solid var(--surface-border);
+  box-shadow: -10px 0 14px -12px rgba(0, 0, 0, 0.55);
+}
+
+table.data th.members-actions-col {
+  z-index: 3;
+  background: var(--surface-muted);
+}
+
+table.data tr:hover td.members-actions-col {
+  background: var(--surface-elevated);
 }
 
 @media (max-width: 1023px) {
@@ -343,4 +362,17 @@ html:not(.dark) textarea::placeholder {
   background: var(--surface-elevated) !important;
   border-color: var(--surface-border) !important;
   color: var(--text-primary) !important;
+}
+
+html:not(.dark) .auth-hero .text-white,
+html:not(.dark) .auth-hero h1 {
+  color: #ffffff !important;
+}
+
+html:not(.dark) .auth-hero .text-stone-300 {
+  color: #e7e5e4 !important;
+}
+
+html:not(.dark) .auth-hero .text-stone-400 {
+  color: #c4b8a5 !important;
 }

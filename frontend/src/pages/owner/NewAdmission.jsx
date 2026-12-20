@@ -21,8 +21,15 @@ import CameraCapture from '../../components/attendance/CameraCapture';
 import AuthImage from '../../components/common/AuthImage';
 import { statusBadge } from '../../components/common/Badge';
 import EditMemberModal from '../../components/members/EditMemberModal';
+import AdmissionWelcomePanel from '../../components/members/AdmissionWelcomePanel';
 import { cn } from '../../utils/format';
 import { trainerOptionLabel } from '../../utils/batches';
+import {
+  todayIsoLocal,
+  validateBirthDate,
+  validateExpiryDate,
+  validateStartDate,
+} from '../../utils/dates';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i;
 const PHONE_PATTERN = /^(?:\+91[\s-]?)?[6-9]\d{9}$/;
@@ -107,9 +114,11 @@ export default function NewAdmission({ trainerMode = false }) {
     handleSubmit,
     watch,
     setValue,
+    setError,
+    trigger,
     formState: { errors },
   } = useForm({
-    defaultValues: { startDate: new Date().toISOString().slice(0, 10) },
+    defaultValues: { startDate: todayIsoLocal() },
     mode: 'onBlur',
   });
   const [branches, setBranches] = useState([]);
@@ -120,6 +129,7 @@ export default function NewAdmission({ trainerMode = false }) {
   const [photoError, setPhotoError] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [createdWelcome, setCreatedWelcome] = useState(null);
   const [existingByPhone, setExistingByPhone] = useState(null);
   const [existingByEmail, setExistingByEmail] = useState(null);
   const [checkingContact, setCheckingContact] = useState(false);
@@ -262,12 +272,76 @@ export default function NewAdmission({ trainerMode = false }) {
     setPhotoError('Profile photo is required');
   };
 
+  const dateInputInvalid = (input) =>
+    Boolean(
+      input?.validity?.badInput ||
+        input?.validity?.rangeOverflow ||
+        input?.validity?.rangeUnderflow
+    );
+
+  const dateFieldMessage = (name, input, fallback) => {
+    if (name === 'dateOfBirth' && input?.validity?.rangeOverflow) {
+      return 'Date of birth cannot be in the future';
+    }
+    if (name === 'dateOfBirth' && (input?.validity?.rangeUnderflow || input?.validity?.badInput)) {
+      return 'Enter a correct date of birth';
+    }
+    if (name === 'expiryDate' && input?.validity?.rangeUnderflow) {
+      return 'Expiry date must be after the start date';
+    }
+    return fallback;
+  };
+
+  const dateField = (name, rules, invalidMessage) => {
+    const field = register(name, rules);
+    const syncDateError = (event) => {
+      if (dateInputInvalid(event.target)) {
+        setError(name, { type: 'validate', message: dateFieldMessage(name, event.target, invalidMessage) });
+        return;
+      }
+      trigger(name);
+    };
+    return {
+      ...field,
+      onBlur: (event) => {
+        field.onBlur(event);
+        syncDateError(event);
+      },
+      onChange: (event) => {
+        field.onChange(event);
+        syncDateError(event);
+      },
+    };
+  };
+
+  const rejectBadDateInputs = () => {
+    const checks = [
+      ['dateOfBirth', 'Enter a correct date of birth'],
+      ['startDate', 'Enter a correct start date'],
+      ['expiryDate', 'Enter a correct expiry date'],
+    ];
+    let valid = true;
+    checks.forEach(([name, message]) => {
+      const input = document.querySelector(`#admission-form input[name="${name}"]`);
+      if (dateInputInvalid(input)) {
+        setError(name, { type: 'validate', message: dateFieldMessage(name, input, message) });
+        valid = false;
+      }
+    });
+    return valid;
+  };
+
   const onInvalid = () => {
+    rejectBadDateInputs();
     if (!photo) setPhotoError('Profile photo is required');
     toast.push('Please fix the highlighted fields before saving', 'error');
   };
 
   const onSubmit = async (values) => {
+    if (!rejectBadDateInputs()) {
+      toast.push('Please fix the highlighted fields before saving', 'error');
+      return;
+    }
     if (!photo) {
       setPhotoError('Profile photo is required');
       toast.push('Please capture a profile photo', 'error');
@@ -285,8 +359,16 @@ export default function NewAdmission({ trainerMode = false }) {
         if (v !== undefined && v !== null && v !== '') form.append(k, v);
       });
       form.append('profilePhoto', photo);
-      await api.post('/admissions', form, { headers: { 'Content-Type': 'multipart/form-data' } });
-      toast.push('Admission created');
+      const { data } = await api.post('/admissions', form, { headers: { 'Content-Type': 'multipart/form-data' } });
+      toast.push(
+        data.welcome?.emailSent
+          ? 'Admission created and welcome email sent'
+          : 'Admission created'
+      );
+      if (data.welcome) {
+        setCreatedWelcome(data.welcome);
+        return;
+      }
       navigate(trainerMode ? '/trainer/members' : '/owner/members');
     } catch (error) {
       const data = error.response?.data;
@@ -302,6 +384,17 @@ export default function NewAdmission({ trainerMode = false }) {
 
   const backTo = trainerMode ? '/trainer/members' : '/owner/members';
   const canSubmit = !saving && !duplicateBlocked && !checkingContact;
+
+  if (createdWelcome) {
+    return (
+      <div className="mx-auto max-w-2xl pb-8">
+        <AdmissionWelcomePanel
+          welcome={createdWelcome}
+          onDone={() => navigate(trainerMode ? '/trainer/members' : '/owner/members')}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-3xl pb-[calc(7.5rem+env(safe-area-inset-bottom))] lg:max-w-6xl lg:pb-8">
@@ -322,6 +415,15 @@ export default function NewAdmission({ trainerMode = false }) {
             : 'Fill each step · * required'}
         </p>
       </div>
+
+      {!trainerMode && branches.length === 0 ? (
+        <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          Add a branch first, then admit members.{' '}
+          <Link to="/owner/branches" className="font-semibold text-brand-700">
+            Add branch →
+          </Link>
+        </div>
+      ) : null}
 
       {/* Live summary strip — mobile */}
       <div className="mb-4 overflow-hidden rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:hidden">
@@ -485,8 +587,13 @@ export default function NewAdmission({ trainerMode = false }) {
                 ) : null}
               </div>
 
-              <FormField label="Date of birth">
-                <input type="date" {...register('dateOfBirth')} />
+              <FormField label="Date of birth" error={errors.dateOfBirth?.message}>
+                <input
+                  type="date"
+                  min="1900-01-01"
+                  max={todayIsoLocal()}
+                  {...dateField('dateOfBirth', { validate: validateBirthDate }, 'Enter a correct date of birth')}
+                />
               </FormField>
 
               <FormField label="Gender">
@@ -578,10 +685,21 @@ export default function NewAdmission({ trainerMode = false }) {
 
             <FieldGrid>
               <FormField label="Start date" required error={errors.startDate?.message}>
-                <input type="date" {...register('startDate', { required: 'Start date is required' })} />
+                <input
+                  type="date"
+                  {...dateField('startDate', { validate: validateStartDate }, 'Enter a correct start date')}
+                />
               </FormField>
-              <FormField label="Expiry (optional)">
-                <input type="date" {...register('expiryDate')} />
+              <FormField label="Expiry (optional)" error={errors.expiryDate?.message}>
+                <input
+                  type="date"
+                  min={startDate || undefined}
+                  {...dateField(
+                    'expiryDate',
+                    { validate: (value, values) => validateExpiryDate(value, values.startDate) },
+                    'Enter a correct expiry date'
+                  )}
+                />
               </FormField>
             </FieldGrid>
 

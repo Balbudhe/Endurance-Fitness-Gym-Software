@@ -81,15 +81,6 @@ const cleanupGymSetup = async (models, gymId) => {
 
 const completeGymSetup = async ({ gym, ownerName, email, password, models }) =>
   runWithGym(gym._id, async () => {
-    let mainBranch = await models.Branch.findOne({ branchCode: 'BR001' });
-    if (!mainBranch) {
-      mainBranch = await models.Branch.create({
-        name: 'Main Branch',
-        branchCode: 'BR001',
-        status: 'active',
-      });
-    }
-
     let owner = await models.User.findOne({ email, role: 'OWNER' }).select('+password');
     if (!owner) {
       const hashed = await bcrypt.hash(password, 10);
@@ -117,10 +108,9 @@ const completeGymSetup = async ({ gym, ownerName, email, password, models }) =>
       action: 'GYM_SIGNUP',
       entity: 'Gym',
       entityId: gym._id,
-      meta: { branchId: mainBranch._id },
     });
 
-    return { owner, mainBranch };
+    return { owner };
   });
 
 exports.signup = asyncHandler(async (req, res) => {
@@ -179,7 +169,7 @@ exports.signup = asyncHandler(async (req, res) => {
   const token = signToken(created.owner, gym._id);
   res.status(201).json({
     token,
-    user: publicUser(created.owner, gym, { defaultBranchId: created.mainBranch._id }),
+    user: publicUser(created.owner, gym),
   });
 });
 
