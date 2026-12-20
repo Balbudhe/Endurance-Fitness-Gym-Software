@@ -7,7 +7,7 @@ const { ensureGymScope } = require('./config/ensureGymScope');
 const { getGymConnection } = require('./config/databaseManager');
 const { registerGymModels } = require('./models/gym');
 const { closeAllGymConnections } = require('./config/databaseManager');
-const { ensureDir, uploadRoot } = require('./config/cloudStorage');
+const { ensureDir, uploadRoot, isServerless } = require('./config/cloudStorage');
 const { startMembershipReminderJob } = require('./jobs/membershipReminders');
 const { startAttendanceFinalizerJob } = require('./jobs/attendanceFinalizer');
 const { startBirthdayWishJob } = require('./jobs/birthdayWishes');
@@ -21,6 +21,7 @@ const allowedOrigins = [
   'http://localhost:5173',
   'https://127.0.0.1:5173',
   'http://127.0.0.1:5173',
+  'https://endurance-fitness-gym-software-pl8c.vercel.app',
 ]
   .flatMap((value) => String(value || '').split(','))
   .map((value) => value.trim().replace(/\/$/, ''))
@@ -49,6 +50,41 @@ app.use((req, res, next) => {
     return originalJson(body);
   };
   next();
+});
+
+let initPromise = null;
+let jobsStarted = false;
+
+const startBackgroundJobs = () => {
+  if (jobsStarted || isServerless()) return;
+  jobsStarted = true;
+  startMembershipReminderJob();
+  startAttendanceFinalizerJob();
+  startBirthdayWishJob();
+};
+
+const initApp = () => {
+  if (!initPromise) {
+    initPromise = (async () => {
+      ensureDir(uploadRoot());
+      await connectPlatform();
+      registerGymModels(await getGymConnection());
+      await ensureGymScope();
+    })().catch((error) => {
+      initPromise = null;
+      throw error;
+    });
+  }
+  return initPromise;
+};
+
+app.use((req, res, next) => {
+  initApp()
+    .then(() => {
+      startBackgroundJobs();
+      next();
+    })
+    .catch(next);
 });
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
@@ -82,25 +118,24 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 5000;
 
 const start = async () => {
-  ensureDir(uploadRoot());
-  await connectPlatform();
-  registerGymModels(await getGymConnection());
-  await ensureGymScope();
+  await initApp();
   app.listen(PORT, () => {
     console.log(`Gym SaaS API running on port ${PORT}`);
-    startMembershipReminderJob();
-    startAttendanceFinalizerJob();
-    startBirthdayWishJob();
+    startBackgroundJobs();
   });
 };
 
-start().catch((error) => {
-  console.error('Failed to start server', error);
-  process.exit(1);
-});
+if (!isServerless()) {
+  start().catch((error) => {
+    console.error('Failed to start server', error);
+    process.exit(1);
+  });
+}
 
 process.on('SIGINT', async () => {
   await closeAllGymConnections();
   await disconnectPlatform();
   process.exit(0);
 });
+
+module.exports = app;

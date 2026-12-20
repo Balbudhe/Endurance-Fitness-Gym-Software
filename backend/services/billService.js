@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const Gym = require('../models/platform/Gym');
-const { uploadRoot, ensureDir } = require('../config/cloudStorage');
+const { uploadRoot, ensureDir, persistLocalFile } = require('../config/cloudStorage');
 const { generateMembershipBillPdf, formatDate } = require('./billPdfService');
 const { sendMail, isSmtpConfigured, sanitizeForEmail } = require('./emailService');
 const {
@@ -132,6 +132,7 @@ const ensureBillFile = async (models, payment, gym) => {
   const filename = `${doc.gymId || gym?._id || 'gym'}-${doc.billNumber}.pdf`;
   const filePath = path.join(billDir(), filename);
   fs.writeFileSync(filePath, pdf);
+  await persistLocalFile('bills', filename, filePath, 'application/pdf');
   doc.billPath = filename;
   await doc.save();
   return { payment: doc, bill, pdf, filePath };

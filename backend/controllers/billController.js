@@ -4,17 +4,25 @@ const asyncHandler = require('../utils/asyncHandler');
 const Gym = require('../models/platform/Gym');
 const { getGymConnection } = require('../config/databaseManager');
 const { registerGymModels } = require('../models/gym');
-const { uploadRoot } = require('../config/cloudStorage');
+const { uploadRoot, findStoredFile } = require('../config/cloudStorage');
 const {
   ensureBillFile,
   prepareMembershipBill,
   safeIssueAndDeliverMembershipBill,
 } = require('../services/billService');
 
-const sendPdf = (res, filePath, billNumber) => {
+const sendPdf = async (res, filePath, billNumber, filename) => {
+  let resolvedPath = filePath;
+  if (!resolvedPath || !fs.existsSync(resolvedPath)) {
+    const stored = await findStoredFile('bills', filename || path.basename(filePath || ''));
+    resolvedPath = stored?.filePath;
+  }
+  if (!resolvedPath) {
+    return res.status(404).json({ message: 'Bill not found' });
+  }
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `inline; filename="${billNumber || 'membership-bill'}.pdf"`);
-  fs.createReadStream(filePath).pipe(res);
+  fs.createReadStream(resolvedPath).pipe(res);
 };
 
 exports.downloadPublicBill = asyncHandler(async (req, res) => {
@@ -30,7 +38,7 @@ exports.downloadPublicBill = asyncHandler(async (req, res) => {
 
   const gym = await Gym().findById(payment.gymId);
   const { filePath, payment: saved } = await ensureBillFile(models, payment, gym);
-  sendPdf(res, filePath, saved.billNumber);
+  await sendPdf(res, filePath, saved.billNumber, saved.billPath);
 });
 
 exports.downloadPaymentBill = asyncHandler(async (req, res) => {
@@ -41,7 +49,7 @@ exports.downloadPaymentBill = asyncHandler(async (req, res) => {
   if (!payment) return res.status(404).json({ message: 'Payment not found' });
 
   const { filePath, payment: saved } = await ensureBillFile(req.models, payment, req.gym);
-  sendPdf(res, filePath, saved.billNumber);
+  await sendPdf(res, filePath, saved.billNumber, saved.billPath);
 });
 
 exports.preparePaymentBill = asyncHandler(async (req, res) => {

@@ -3,7 +3,7 @@ const { auth } = require('../middleware/authMiddleware');
 const { tenant } = require('../middleware/tenantMiddleware');
 const { branchScope } = require('../middleware/branchMiddleware');
 const { requireRole } = require('../middleware/roleMiddleware');
-const { setUploadFolder, upload } = require('../config/cloudStorage');
+const { setUploadFolder, upload, persistUpload } = require('../config/cloudStorage');
 const controller = require('../controllers/trainerController');
 
 const router = express.Router();
@@ -18,6 +18,7 @@ router.post(
   requireRole('OWNER'),
   setUploadFolder('trainers'),
   upload.single('profilePhoto'),
+  persistUpload,
   controller.createTrainer
 );
 router.put(
@@ -25,6 +26,7 @@ router.put(
   requireRole('OWNER'),
   setUploadFolder('trainers'),
   upload.single('profilePhoto'),
+  persistUpload,
   controller.updateTrainer
 );
 router.delete('/:id', requireRole('OWNER'), controller.removeTrainer);

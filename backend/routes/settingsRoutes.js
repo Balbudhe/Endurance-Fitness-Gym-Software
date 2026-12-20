@@ -2,7 +2,7 @@ const express = require('express');
 const { auth } = require('../middleware/authMiddleware');
 const { tenant } = require('../middleware/tenantMiddleware');
 const { requireRole } = require('../middleware/roleMiddleware');
-const { setUploadFolder, upload } = require('../config/cloudStorage');
+const { setUploadFolder, upload, persistUpload } = require('../config/cloudStorage');
 const controller = require('../controllers/settingsController');
 
 const router = express.Router();
@@ -15,6 +15,7 @@ router.post(
   requireRole('OWNER'),
   setUploadFolder('owners'),
   upload.single('profilePhoto'),
+  persistUpload,
   controller.updatePhoto
 );
 router.delete('/photo', requireRole('OWNER'), controller.removePhoto);

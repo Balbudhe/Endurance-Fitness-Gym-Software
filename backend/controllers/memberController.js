@@ -1,4 +1,3 @@
-const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');
 const asyncHandler = require('../utils/asyncHandler');
@@ -6,7 +5,7 @@ const { parsePagination, paginated } = require('../utils/pagination');
 const { nextMemberCode } = require('../utils/codes');
 const { startOfDay, addDays, parseYmdIst, ymdIst } = require('../utils/dates');
 const { expiryFilter, calculateExpiry, computeMembershipStatus, daysExpired, daysUntilExpiry } = require('../services/membershipService');
-const { toPublicPath, resolveFile } = require('../config/cloudStorage');
+const { toPublicPath, deleteStoredFile } = require('../config/cloudStorage');
 const { createAdmissionReceipt } = require('../services/paymentService');
 const { sendMembershipReminder } = require('../services/membershipReminderService');
 
@@ -560,8 +559,7 @@ exports.deleteMember = asyncHandler(async (req, res) => {
   await req.models.Membership.deleteMany({ memberId: member._id });
 
   if (member.profilePhoto) {
-    const filePath = resolveFile('members', path.basename(String(member.profilePhoto)));
-    await fs.promises.unlink(filePath).catch(() => {});
+    await deleteStoredFile('members', path.basename(String(member.profilePhoto)));
   }
 
   await req.models.AuditLog.create({

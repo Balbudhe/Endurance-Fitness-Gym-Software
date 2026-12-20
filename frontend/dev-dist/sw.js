@@ -78,7 +78,7 @@ define(['./workbox-970124e6'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.8j4aevif6ik"
+    "revision": "0.vec4856d0uc"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
@@ -88,7 +88,7 @@ define(['./workbox-970124e6'], (function (workbox) { 'use strict';
     url
   }) => url.pathname.startsWith("/api/"), new workbox.NetworkFirst({
     "cacheName": "api-cache",
-    "networkTimeoutSeconds": 8,
+    "networkTimeoutSeconds": 20,
     plugins: [new workbox.ExpirationPlugin({
       maxEntries: 64,
       maxAgeSeconds: 300
