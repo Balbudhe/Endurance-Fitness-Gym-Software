@@ -47,7 +47,7 @@ export default function AuthImage({ src, alt = '', className = '' }) {
   if (!src || failed) {
     return (
       <div
-        className={`flex shrink-0 items-center justify-center bg-[var(--surface-muted)] text-[10px] text-[var(--text-muted)] ${className}`}
+        className={`flex max-w-full shrink-0 items-center justify-center bg-[var(--surface-muted)] text-[10px] text-[var(--text-muted)] ${className}`}
         title={failed ? 'Photo unavailable' : undefined}
         aria-hidden={!failed}
       >
@@ -59,7 +59,7 @@ export default function AuthImage({ src, alt = '', className = '' }) {
   if (!url) {
     return (
       <div
-        className={`shrink-0 animate-pulse bg-[var(--surface-muted)] ${className}`}
+        className={`max-w-full shrink-0 animate-pulse bg-[var(--surface-muted)] ${className}`}
         aria-hidden
       />
     );
@@ -69,7 +69,7 @@ export default function AuthImage({ src, alt = '', className = '' }) {
     <img
       src={url}
       alt={alt}
-      className={`block shrink-0 object-cover ${className}`}
+      className={`block max-w-full shrink-0 object-cover ${className}`}
       draggable={false}
     />
   );

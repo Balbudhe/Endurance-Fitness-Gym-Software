@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import {
@@ -26,6 +26,7 @@ import { cn } from '../../utils/format';
 import { trainerOptionLabel } from '../../utils/batches';
 import {
   todayIsoLocal,
+  addPlanDuration,
   validateBirthDate,
   validateExpiryDate,
   validateStartDate,
@@ -160,6 +161,7 @@ export default function NewAdmission({ trainerMode = false }) {
   const createdByTrainerId = watch('createdByTrainerId');
   const memberName = watch('name');
   const startDate = watch('startDate');
+  const expiryDateValue = watch('expiryDate');
   const paymentMethod = watch('paymentMethod');
   const phoneValue = watch('phone');
   const emailValue = watch('email');
@@ -180,6 +182,17 @@ export default function NewAdmission({ trainerMode = false }) {
       setValue('paymentAmount', selectedPlan.price);
     }
   }, [selectedPlan, paymentsEnabled, setValue]);
+
+  const lastAutoExpiry = useRef(null);
+  useEffect(() => {
+    const computed = selectedPlan ? addPlanDuration(startDate, selectedPlan) : null;
+    if (!computed) return;
+    const current = expiryDateValue || '';
+    if (current !== computed && (!current || current === lastAutoExpiry.current)) {
+      lastAutoExpiry.current = computed;
+      setValue('expiryDate', computed);
+    }
+  }, [selectedPlan, startDate, expiryDateValue, setValue]);
 
   useEffect(() => {
     api.get('/membership-plans').then(({ data }) => setPlans(data.items || []));
@@ -630,7 +643,7 @@ export default function NewAdmission({ trainerMode = false }) {
             icon={CreditCard}
             step="03"
             title="Membership"
-            description="Choose a plan. Expiry can auto-calculate."
+            description="Choose a plan. Expiry is auto-filled from the plan and start date; change it only to override."
           >
             <div>
               <p className="mb-2 text-sm font-medium text-[var(--text-primary)]">
@@ -690,7 +703,7 @@ export default function NewAdmission({ trainerMode = false }) {
                   {...dateField('startDate', { validate: validateStartDate }, 'Enter a correct start date')}
                 />
               </FormField>
-              <FormField label="Expiry (optional)" error={errors.expiryDate?.message}>
+              <FormField label="Expiry (auto from plan)" error={errors.expiryDate?.message}>
                 <input
                   type="date"
                   min={startDate || undefined}

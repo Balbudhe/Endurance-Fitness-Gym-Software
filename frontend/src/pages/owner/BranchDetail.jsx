@@ -8,6 +8,7 @@ import DataTable from '../../components/tables/DataTable';
 import { statusBadge } from '../../components/common/Badge';
 import { formatDate, formatDateTime } from '../../utils/format';
 import AttendanceLocation from '../../components/attendance/AttendanceLocation';
+import MobileCard, { MobileCardHeader, MobileCardMeta } from '../../components/mobile/MobileCard';
 
 export default function BranchDetail() {
   const { id } = useParams();
@@ -86,13 +87,27 @@ export default function BranchDetail() {
       <h2 className="mb-3 mt-8 text-sm font-semibold">Trainer attendance today</h2>
       <DataTable
         rows={data.attendance}
+        mobileRender={(r) => (
+          <MobileCard>
+            <MobileCardHeader
+              title={r.trainerId?.name || 'Trainer'}
+              meta={statusBadge(r.status)}
+            />
+            <MobileCardMeta
+              items={[
+                { label: 'Check In', value: formatDateTime(r.checkInTime) },
+                { label: 'Location', value: r.checkInLocation ? `${r.checkInLocation.lat ?? ''}, ${r.checkInLocation.lng ?? ''}` : '—' },
+              ]}
+            />
+          </MobileCard>
+        )}
         columns={[
           { key: 'trainer', header: 'Trainer', render: (r) => r.trainerId?.name },
           {
             key: 'in',
             header: 'Check In',
             render: (r) => (
-              <div className="min-w-[180px]">
+              <div className="min-w-0 sm:min-w-[180px]">
                 <div>{formatDateTime(r.checkInTime)}</div>
                 <AttendanceLocation location={r.checkInLocation} compact />
               </div>

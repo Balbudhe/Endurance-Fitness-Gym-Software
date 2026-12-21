@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bell, ChevronDown, Pencil, Trash2, UserCheck, UserCog, UserX } from 'lucide-react';
+import { Bell, ChevronDown, Pencil, RefreshCw, Trash2, UserCheck, UserCog, UserX } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import { canSendMembershipReminder } from '../../utils/membershipReminder';
@@ -14,6 +14,7 @@ export default function MemberRowActions({
   onChanged,
   onAssign,
   onEdit,
+  onRenew,
   onDelete,
   className,
   compact = false,
@@ -36,7 +37,7 @@ export default function MemberRowActions({
     const width = compact
       ? Math.min(Math.max(rect.width, MENU_WIDTH), window.innerWidth - 16)
       : MENU_WIDTH;
-    const menuHeight = menuRef.current?.getBoundingClientRect().height || 48 + (showReminder ? 40 : 0) + (onEdit ? 40 : 0) + 80 + (onDelete ? 40 : 0);
+    const menuHeight = menuRef.current?.getBoundingClientRect().height || 48 + (showReminder ? 40 : 0) + (onEdit ? 40 : 0) + (onRenew ? 40 : 0) + 80 + (onDelete ? 40 : 0);
     const mobile = window.matchMedia('(max-width: 1023px)').matches;
     const bottomInset = mobile ? 84 : 8;
     let left = compact ? rect.left : rect.right - width;
@@ -60,7 +61,7 @@ export default function MemberRowActions({
     if (!open) return undefined;
     placeMenu();
     return undefined;
-  }, [open, compact, showReminder, onEdit, onDelete]);
+  }, [open, compact, showReminder, onEdit, onRenew, onDelete]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -85,7 +86,7 @@ export default function MemberRowActions({
       window.removeEventListener('resize', onReposition);
       window.removeEventListener('scroll', onReposition, true);
     };
-  }, [open, compact, showReminder, onEdit, onDelete]);
+  }, [open, compact, showReminder, onEdit, onRenew, onDelete]);
 
   const closeThen = (action) => (event) => {
     event?.stopPropagation?.();
@@ -191,6 +192,17 @@ export default function MemberRowActions({
                 >
                   <Pencil size={15} />
                   Edit
+                </button>
+              ) : null}
+              {onRenew ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={closeThen(() => onRenew(member))}
+                  className={itemClass}
+                >
+                  <RefreshCw size={15} className="text-emerald-600 dark:text-emerald-300" />
+                  Renew membership
                 </button>
               ) : null}
               <button

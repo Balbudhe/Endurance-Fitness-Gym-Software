@@ -1,4 +1,4 @@
-const { startOfDay, addDays, addDuration } = require('../utils/dates');
+const { startOfDay, endOfDay, addDays, addDuration } = require('../utils/dates');
 
 const computeMembershipStatus = (expiryDate) => {
   if (!expiryDate) return 'inactive';
@@ -20,6 +20,9 @@ const expiryFilter = (status, expiringDays) => {
   const today = startOfDay(new Date());
   if (status === 'expired') {
     return { expiryDate: { $lt: today } };
+  }
+  if (status === 'expiredToday') {
+    return { expiryDate: { $gte: today, $lte: endOfDay(new Date()) } };
   }
   if (status === 'expiring') {
     const days = Number(expiringDays) || 7;
@@ -61,6 +64,13 @@ const daysUntilExpiry = (expiryDate) => {
   return Math.ceil((expiry - today) / 86400000);
 };
 
+const displayMembershipStatus = (status, expiryDate) => {
+  if (status === 'inactive') return 'inactive';
+  const computed = computeMembershipStatus(expiryDate);
+  if (computed === 'active' && daysUntilExpiry(expiryDate) <= 1) return 'expiring';
+  return computed;
+};
+
 module.exports = {
   computeMembershipStatus,
   isExpiringSoon,
@@ -68,4 +78,5 @@ module.exports = {
   calculateExpiry,
   daysExpired,
   daysUntilExpiry,
+  displayMembershipStatus,
 };

@@ -20,6 +20,34 @@ export const parseIsoDateLocal = (value) => {
   return date;
 };
 
+export const addDaysIso = (iso, days) => {
+  const date = parseIsoDateLocal(iso);
+  if (!date) return null;
+  date.setDate(date.getDate() + (Number(days) || 0));
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0'),
+  ].join('-');
+};
+
+export const addPlanDuration = (startIso, plan) => {
+  const start = parseIsoDateLocal(startIso);
+  if (!start || !plan?.durationValue) return null;
+  const amount = Number(plan.durationValue) || 0;
+  const unit = String(plan.durationUnit || 'month').replace(/s$/, '');
+  if (unit === 'day') start.setDate(start.getDate() + amount);
+  else if (unit === 'week') start.setDate(start.getDate() + amount * 7);
+  else if (unit === 'month') start.setMonth(start.getMonth() + amount);
+  else if (unit === 'year') start.setFullYear(start.getFullYear() + amount);
+  else return null;
+  return [
+    start.getFullYear(),
+    String(start.getMonth() + 1).padStart(2, '0'),
+    String(start.getDate()).padStart(2, '0'),
+  ].join('-');
+};
+
 export const validateBirthDate = (value) => {
   if (!String(value || '').trim()) return true;
   const date = parseIsoDateLocal(value);

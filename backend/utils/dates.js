@@ -21,7 +21,7 @@ const addDays = (date, days) => {
 const addDuration = (date, value, unit) => {
   const d = new Date(date);
   const amount = Number(value) || 0;
-  if (unit === 'year' || unit === 'years') d.setFullYear(d.getFullYear() + amount);
+  if (unit === 'day' || unit === 'days') d.setDate(d.getDate() + amount);
   else if (unit === 'week' || unit === 'weeks') d.setDate(d.getDate() + amount * 7);
   else d.setMonth(d.getMonth() + amount);
   return d;

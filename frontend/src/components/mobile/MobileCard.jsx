@@ -46,11 +46,11 @@ export function MobileCardMeta({ items = [] }) {
   return (
     <div className="mt-3 grid grid-cols-2 gap-2">
       {items.filter(Boolean).map((item) => (
-        <div key={item.label} className="rounded-xl bg-[var(--surface-muted)] px-2.5 py-2">
+        <div key={item.label} className="min-w-0 rounded-xl bg-[var(--surface-muted)] px-2.5 py-2">
           <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
             {item.label}
           </p>
-          <p className="mt-0.5 text-xs font-medium text-[var(--text-primary)]">{item.value || '—'}</p>
+          <p className="mt-0.5 break-words text-xs font-medium text-[var(--text-primary)]">{item.value || '—'}</p>
         </div>
       ))}
     </div>

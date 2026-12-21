@@ -3,8 +3,8 @@ const mongoose = require('mongoose');
 const asyncHandler = require('../utils/asyncHandler');
 const { parsePagination, paginated } = require('../utils/pagination');
 const { nextMemberCode } = require('../utils/codes');
-const { startOfDay, addDays, parseYmdIst, ymdIst } = require('../utils/dates');
-const { expiryFilter, calculateExpiry, computeMembershipStatus, daysExpired, daysUntilExpiry } = require('../services/membershipService');
+const { startOfDay, endOfDay, addDays, parseYmdIst, ymdIst } = require('../utils/dates');
+const { expiryFilter, calculateExpiry, computeMembershipStatus, displayMembershipStatus, daysExpired, daysUntilExpiry } = require('../services/membershipService');
 const { toPublicPath, deleteStoredFile } = require('../config/cloudStorage');
 const { createAdmissionReceipt } = require('../services/paymentService');
 const { sendMembershipReminder } = require('../services/membershipReminderService');
@@ -79,6 +79,11 @@ const buildMemberQuery = (req) => {
   else if (req.query.status) {
     Object.assign(q, expiryFilter(req.query.status, req.query.expiringDays));
     q.status = q.status ? { ...q.status, $ne: 'inactive' } : { $ne: 'inactive' };
+  }
+  if (req.query.expiryOn && parseYmdIst(req.query.expiryOn)) {
+    const ymd = String(req.query.expiryOn).slice(0, 10);
+    const dayStart = new Date(`${ymd}T00:00:00`);
+    q.expiryDate = { ...(q.expiryDate || {}), $gte: startOfDay(dayStart), $lte: endOfDay(dayStart) };
   }
   if (req.query.expiredSince) {
     const days = Number(req.query.expiredSince) || 0;
@@ -286,8 +291,7 @@ exports.lookupMember = asyncHandler(async (req, res) => {
     item
       ? {
           ...item,
-          membershipStatus:
-            item.status === 'inactive' ? 'inactive' : computeMembershipStatus(item.expiryDate),
+          membershipStatus: displayMembershipStatus(item.status, item.expiryDate),
         }
       : null;
 
@@ -355,8 +359,7 @@ exports.listMembers = asyncHandler(async (req, res) => {
 
   const enriched = items.map((item) => ({
     ...item,
-    membershipStatus:
-      item.status === 'inactive' ? 'inactive' : computeMembershipStatus(item.expiryDate),
+    membershipStatus: displayMembershipStatus(item.status, item.expiryDate),
     daysExpired: daysExpired(item.expiryDate),
     daysUntilExpiry: daysUntilExpiry(item.expiryDate),
   }));
@@ -370,12 +373,22 @@ exports.getMember = asyncHandler(async (req, res) => {
     ...req.branchFilter,
   }).populate(populateMember);
   if (!member) return res.status(404).json({ message: 'Member not found' });
-  res.json({ item: member });
+  res.json({
+    item: {
+      ...member.toObject(),
+      membershipStatus: displayMembershipStatus(member.status, member.expiryDate),
+    },
+  });
 });
 
 exports.createMember = asyncHandler(async (req, res) => {
   const item = await createAdmission(req);
-  res.status(201).json({ item });
+  res.status(201).json({
+    item: {
+      ...item.toObject(),
+      membershipStatus: displayMembershipStatus(item.status, item.expiryDate),
+    },
+  });
 });
 
 exports.updateMember = asyncHandler(async (req, res) => {
@@ -449,11 +462,42 @@ exports.updateMember = asyncHandler(async (req, res) => {
   if (req.body.status === 'active') {
     member.status = computeMembershipStatus(member.expiryDate);
   }
+  if (req.body.joiningDate !== undefined && req.body.joiningDate !== null && req.body.joiningDate !== '') {
+    const joiningDate = parseYmdIst(req.body.joiningDate);
+    if (!joiningDate) {
+      const error = new Error('Enter a correct joining date');
+      error.status = 400;
+      throw error;
+    }
+    const membership = member.membershipId
+      ? await req.models.Membership.findById(member.membershipId)
+      : await req.models.Membership.findOne({ memberId: member._id }).sort({ createdAt: -1 });
+    const plan = membership
+      ? await req.models.MembershipPlan.findById(membership.membershipPlanId)
+      : null;
+    member.joiningDate = joiningDate;
+    if (membership && plan) {
+      const expiryDate = calculateExpiry(joiningDate, plan);
+      member.expiryDate = expiryDate;
+      if (member.status !== 'inactive') {
+        member.status = computeMembershipStatus(expiryDate);
+      }
+      membership.startDate = joiningDate;
+      membership.expiryDate = expiryDate;
+      membership.status = computeMembershipStatus(expiryDate) === 'expired' ? 'expired' : 'active';
+      await membership.save();
+    }
+  }
   if (req.file) member.profilePhoto = toPublicPath('members', req.file.filename);
 
   await member.save();
   const item = await req.models.Member.findById(member._id).populate(populateMember);
-  res.json({ item });
+  res.json({
+    item: {
+      ...item.toObject(),
+      membershipStatus: displayMembershipStatus(item.status, item.expiryDate),
+    },
+  });
 });
 
 exports.assignTrainer = asyncHandler(async (req, res) => {
@@ -466,7 +510,12 @@ exports.assignTrainer = asyncHandler(async (req, res) => {
   member.assignedTrainerId = req.body.assignedTrainerId;
   await member.save();
   const item = await req.models.Member.findById(member._id).populate(populateMember);
-  res.json({ item });
+  res.json({
+    item: {
+      ...item.toObject(),
+      membershipStatus: displayMembershipStatus(item.status, item.expiryDate),
+    },
+  });
 });
 
 exports.sendReminder = asyncHandler(async (req, res) => {

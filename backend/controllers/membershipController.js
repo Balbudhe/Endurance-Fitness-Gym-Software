@@ -1,5 +1,6 @@
 const asyncHandler = require('../utils/asyncHandler');
 const { parsePagination, paginated } = require('../utils/pagination');
+const { parseYmdIst, startOfDay, addDays } = require('../utils/dates');
 const { calculateExpiry, computeMembershipStatus } = require('../services/membershipService');
 const { createMembershipPayment } = require('../services/paymentService');
 
@@ -78,10 +79,29 @@ exports.createMembership = asyncHandler(async (req, res) => {
   if (!member) return res.status(404).json({ message: 'Member not found' });
 
   const plan = await req.models.MembershipPlan.findById(req.body.membershipPlanId);
-  if (!plan) return res.status(400).json({ message: 'Plan not found' });
+  if (!plan || plan.status !== 'active') {
+    return res.status(400).json({ message: 'Select an active membership plan' });
+  }
 
-  const startDate = new Date(req.body.startDate || Date.now());
-  const expiryDate = req.body.expiryDate ? new Date(req.body.expiryDate) : calculateExpiry(startDate, plan);
+  if (req.body.startDate && !parseYmdIst(req.body.startDate)) {
+    return res.status(400).json({ message: 'Enter a correct start date' });
+  }
+  let startDate = req.body.startDate ? parseYmdIst(req.body.startDate) : null;
+  if (!startDate) {
+    const currentExpiry = member.expiryDate ? startOfDay(new Date(member.expiryDate)) : null;
+    const today = startOfDay(new Date());
+    startDate = currentExpiry && currentExpiry > today ? addDays(currentExpiry, 1) : today;
+  }
+  let expiryDate = req.body.expiryDate ? parseYmdIst(req.body.expiryDate) : null;
+  if (req.body.expiryDate && !expiryDate) {
+    return res.status(400).json({ message: 'Enter a correct expiry date' });
+  }
+  if (!expiryDate) {
+    expiryDate = calculateExpiry(startDate, plan);
+  }
+  if (expiryDate <= startDate) {
+    return res.status(400).json({ message: 'Expiry date must be after the start date' });
+  }
   const status = computeMembershipStatus(expiryDate) === 'expired' ? 'expired' : 'active';
   const createdByTrainerId =
     req.user.role === 'TRAINER' ? req.user.trainerId : req.body.createdByTrainerId || null;

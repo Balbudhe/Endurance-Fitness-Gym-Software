@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Eye } from 'lucide-react';
+import { Eye, RefreshCw } from 'lucide-react';
 import api from '../../services/api';
 import { useBranch } from '../../context/BranchContext';
 import { useToast } from '../../context/ToastContext';
 import { useDebounce } from '../../hooks/useDebounce';
 import PageHeader from '../../components/common/PageHeader';
 import Pagination from '../../components/common/Pagination';
-import Skeleton from '../../components/common/Skeleton';
+import Spinner from '../../components/common/Spinner';
 import DataTable from '../../components/tables/DataTable';
 import FilterBar, { FilterField } from '../../components/filters/FilterBar';
 import Modal from '../../components/common/Modal';
@@ -18,6 +18,7 @@ import { statusBadge } from '../../components/common/Badge';
 import MemberRowActions from '../../components/members/MemberRowActions';
 import MemberDetailsModal from '../../components/members/MemberDetailsModal';
 import EditMemberModal from '../../components/members/EditMemberModal';
+import RenewMembershipModal from '../../components/members/RenewMembershipModal';
 import MobileCard, { MobileCardActions, MobileCardHeader, MobileCardMeta } from '../../components/mobile/MobileCard';
 import { formatDate, initials, cn } from '../../utils/format';
 import { trainerOptionLabel } from '../../utils/batches';
@@ -41,6 +42,7 @@ export default function OwnerMembers() {
   const [page, setPage] = useState(1);
   const [assigning, setAssigning] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [renewing, setRenewing] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [removing, setRemoving] = useState(false);
@@ -54,6 +56,7 @@ export default function OwnerMembers() {
     status: preset.status,
     expiringDays: preset.expiringDays || '7',
     expiredSince: '',
+    expiryOn: '',
     from: '',
     to: '',
   });
@@ -66,7 +69,7 @@ export default function OwnerMembers() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, filters.createdByTrainerId, filters.assignedTrainerId, filters.status, filters.expiringDays, filters.expiredSince, filters.from, filters.to, selectedBranch]);
+  }, [search, filters.createdByTrainerId, filters.assignedTrainerId, filters.status, filters.expiringDays, filters.expiredSince, filters.expiryOn, filters.from, filters.to, selectedBranch]);
 
   useEffect(() => {
     api.get('/trainers', { params: { limit: 100 } }).then(({ data }) => setTrainers(data.items || []));
@@ -87,6 +90,7 @@ export default function OwnerMembers() {
     if (filters.status) p.status = filters.status;
     if (filters.status === 'expiring') p.expiringDays = filters.expiringDays;
     if (filters.status === 'expired' && filters.expiredSince) p.expiredSince = filters.expiredSince;
+    if (filters.expiryOn) p.expiryOn = filters.expiryOn;
     if (filters.from) p.from = filters.from;
     if (filters.to) p.to = filters.to;
     return p;
@@ -148,6 +152,10 @@ export default function OwnerMembers() {
 
   const openEdit = (member) => {
     setEditing(member);
+  };
+
+  const openRenew = (member) => {
+    setRenewing(member);
   };
 
   const openView = (member) => {
@@ -228,6 +236,7 @@ export default function OwnerMembers() {
               <option value="active">Active</option>
               <option value="expiring">Expiring</option>
               <option value="expired">Expired</option>
+              <option value="expiredToday">Expired today</option>
               <option value="inactive">Inactive</option>
             </select>
           </FilterField>
@@ -252,6 +261,9 @@ export default function OwnerMembers() {
             <input type="number" min="0" value={filters.expiredSince} onChange={(e) => setFilters({ ...filters, expiredSince: e.target.value })} />
           </FilterField>
         ) : null}
+        <FilterField label="Expiring on date">
+          <input type="date" value={filters.expiryOn} onChange={(e) => setFilters({ ...filters, expiryOn: e.target.value })} />
+        </FilterField>
         <FilterField label="Joined from">
           <input type="date" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} />
         </FilterField>
@@ -262,7 +274,11 @@ export default function OwnerMembers() {
       {selectedBranch === 'ALL' ? (
         <p className="mb-3 text-xs text-slate-500">Showing members across {branches.length} branches.</p>
       ) : null}
-      {loading ? <Skeleton /> : (
+      {loading ? (
+        <div className="flex min-h-40 items-center justify-center rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] py-10">
+          <Spinner size={28} label="Loading members..." />
+        </div>
+      ) : (
         <>
           <DataTable
             rows={rows}
@@ -304,10 +320,19 @@ export default function OwnerMembers() {
                       <Eye size={14} />
                       View
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => openRenew(r)}
+                      className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-3 text-[12px] font-semibold text-[var(--text-primary)]"
+                    >
+                      <RefreshCw size={14} />
+                      Renew
+                    </button>
                     <MemberRowActions
                       member={r}
                       compact
                       onEdit={openEdit}
+                      onRenew={openRenew}
                       onAssign={openAssign}
                       onDelete={setDeleting}
                       onChanged={reloadMembers}
@@ -375,6 +400,7 @@ export default function OwnerMembers() {
                     <MemberRowActions
                       member={r}
                       onEdit={openEdit}
+                      onRenew={openRenew}
                       onAssign={openAssign}
                       onDelete={setDeleting}
                       onChanged={reloadMembers}
@@ -399,6 +425,15 @@ export default function OwnerMembers() {
             onSaved={async () => {
               setEditing(null);
               await reloadMembers();
+            }}
+          />
+          <RenewMembershipModal
+            open={!!renewing}
+            member={renewing}
+            onClose={() => setRenewing(null)}
+            onRenewed={async () => {
+              setRenewing(null);
+              await Promise.all([reloadMembers(), reloadKpi()]);
             }}
           />
           <Modal open={!!assigning} title="Assign trainer" onClose={() => setAssigning(null)}>

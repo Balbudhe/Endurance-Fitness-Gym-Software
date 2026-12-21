@@ -65,8 +65,8 @@ function KpiCard({ label, value, hint, icon: Icon, to, accent = 'teal' }) {
           <Icon size={16} />
         </span>
       </div>
-      <p className="mt-3 text-3xl font-semibold tracking-tight text-[var(--text-primary)]">{value ?? 0}</p>
-      {hint ? <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">{hint}</p> : null}
+      <p className="mt-3 break-words text-2xl font-semibold leading-8 tracking-tight text-[var(--text-primary)] sm:text-3xl sm:leading-9">{value ?? 0}</p>
+      {hint ? <p className="mt-1 break-words text-xs leading-5 text-[var(--text-muted)]">{hint}</p> : null}
       {to ? (
         <p className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-brand-600 opacity-100 dark:text-brand-400 sm:opacity-0 sm:transition sm:group-hover:opacity-100">
           View <ArrowUpRight size={12} />
@@ -194,7 +194,7 @@ export default function OwnerDashboard() {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <KpiCard
           label="Active members"
           value={stats.activeMembers}
@@ -213,30 +213,30 @@ export default function OwnerDashboard() {
         />
         <Link
           to="/owner/payments"
-          className="group block h-full rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm transition hover:border-brand-400/30 hover:bg-[var(--surface-elevated)]"
+          className="group col-span-2 block h-full rounded-2xl border border-[var(--surface-border)] bg-[var(--surface-card)] p-5 shadow-sm transition hover:border-brand-400/30 hover:bg-[var(--surface-elevated)] sm:col-span-1"
         >
           <div className="flex items-start justify-between gap-3">
             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--text-muted)]">
-              Cash / Online
+              Cash / Online collected today
             </p>
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-champagne/15 text-champagne">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-champagne/15 text-champagne">
               <Wallet size={16} />
             </span>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <div className="rounded-xl bg-[var(--surface-muted)] px-2.5 py-2">
+            <div className="min-w-0 rounded-xl bg-[var(--surface-muted)] px-2.5 py-2">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                 Cash
               </p>
-              <p className="mt-0.5 text-lg font-semibold tabular-nums text-[var(--text-primary)]">
+              <p className="mt-0.5 break-words text-base font-semibold leading-6 tabular-nums text-[var(--text-primary)] sm:text-lg sm:leading-7">
                 {formatMoney(collectedToday.cash)}
               </p>
             </div>
-            <div className="rounded-xl bg-[var(--surface-muted)] px-2.5 py-2">
+            <div className="min-w-0 rounded-xl bg-[var(--surface-muted)] px-2.5 py-2">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                 Online
               </p>
-              <p className="mt-0.5 text-lg font-semibold tabular-nums text-[var(--text-primary)]">
+              <p className="mt-0.5 break-words text-base font-semibold leading-6 tabular-nums text-[var(--text-primary)] sm:text-lg sm:leading-7">
                 {formatMoney(collectedToday.online)}
               </p>
             </div>

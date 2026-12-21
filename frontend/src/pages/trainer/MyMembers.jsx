@@ -5,7 +5,7 @@ import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useDebounce } from '../../hooks/useDebounce';
-import Skeleton from '../../components/common/Skeleton';
+import Spinner from '../../components/common/Spinner';
 import Pagination from '../../components/common/Pagination';
 import EmptyState from '../../components/common/EmptyState';
 import DataTable from '../../components/tables/DataTable';
@@ -14,6 +14,7 @@ import ImageLightbox from '../../components/common/ImageLightbox';
 import Modal from '../../components/common/Modal';
 import { statusBadge } from '../../components/common/Badge';
 import SendReminderButton from '../../components/members/SendReminderButton';
+import RenewMembershipModal from '../../components/members/RenewMembershipModal';
 import MobileCard, { MobileCardActions, MobileCardHeader, MobileCardMeta } from '../../components/mobile/MobileCard';
 import { canSendMembershipReminder } from '../../utils/membershipReminder';
 import { formatDate, initials, cn } from '../../utils/format';
@@ -74,6 +75,7 @@ export default function MyMembers({ status = '' }) {
   const [healthIssueFilter, setHealthIssueFilter] = useState('');
   const [mine, setMine] = useState('assigned');
   const [selected, setSelected] = useState(null);
+  const [renewing, setRenewing] = useState(null);
   const [lightbox, setLightbox] = useState(null);
   const debouncedSearch = useDebounce(search);
   const debouncedHealthIssueFilter = useDebounce(healthIssueFilter);
@@ -327,7 +329,9 @@ export default function MyMembers({ status = '' }) {
       </div>
 
       {loading ? (
-        <Skeleton rows={6} />
+        <div className="flex min-h-40 items-center justify-center rounded-2xl border border-slate-200 bg-white py-10 shadow-sm">
+          <Spinner size={28} label="Loading members..." />
+        </div>
       ) : rows.length === 0 ? (
         <EmptyState
           title="No members found"
@@ -467,6 +471,13 @@ export default function MyMembers({ status = '' }) {
               ) : null}
               <button
                 type="button"
+                onClick={() => setRenewing(selected)}
+                className="flex-1 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-emerald-700"
+              >
+                Renew membership
+              </button>
+              <button
+                type="button"
                 onClick={async () => {
                   const nextStatus = selected.status === 'inactive' ? 'active' : 'inactive';
                   try {
@@ -499,6 +510,17 @@ export default function MyMembers({ status = '' }) {
           </div>
         ) : null}
       </Modal>
+
+      <RenewMembershipModal
+        open={!!renewing}
+        member={renewing}
+        onClose={() => setRenewing(null)}
+        onRenewed={() => {
+          setRenewing(null);
+          setSelected(null);
+          window.dispatchEvent(new Event('app:refresh'));
+        }}
+      />
 
       <ImageLightbox
         open={!!lightbox}

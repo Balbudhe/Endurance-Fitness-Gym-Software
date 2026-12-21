@@ -46,6 +46,12 @@ html,
 body,
 #root {
   height: 100%;
+  max-width: 100%;
+}
+
+html,
+body {
+  overflow-x: clip;
 }
 
 body {
@@ -57,6 +63,33 @@ body {
   background: var(--surface-bg);
   color: var(--text-primary);
   font-family: GeistSans, 'GeistSans Fallback', ui-sans-serif, system-ui, sans-serif;
+  overflow-wrap: break-word;
+}
+
+/* Fluid media: nothing may push a mobile layout wider than the viewport */
+img,
+video,
+canvas,
+iframe {
+  max-width: 100%;
+}
+
+img {
+  height: auto;
+}
+
+/* Long values (emails, member codes, references) wrap instead of overflowing */
+p,
+h1,
+h2,
+h3,
+h4,
+span,
+a,
+td,
+th,
+li {
+  overflow-wrap: anywhere;
 }
 
 body.standalone-app {
@@ -211,6 +244,10 @@ table.data tr:hover td.members-actions-col {
 @media (max-width: 1023px) {
   .table-wrap {
     border-radius: 1rem;
+  }
+
+  .page-card {
+    padding: 1rem;
   }
 
   .page-card,

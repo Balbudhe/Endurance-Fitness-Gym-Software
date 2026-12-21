@@ -6,6 +6,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useBranch } from '../../context/BranchContext';
 import DataTable from '../../components/tables/DataTable';
 import Badge from '../../components/common/Badge';
+import Spinner from '../../components/common/Spinner';
+import MobileCard, { MobileCardHeader, MobileCardMeta } from '../../components/mobile/MobileCard';
 import { formatDate, formatDateTime, formatMoney } from '../../utils/format';
 
 const istYmd = (date = new Date()) =>
@@ -217,7 +219,9 @@ export default function PaymentHistorySection() {
       <h3 className="mb-3 text-sm font-semibold text-slate-900">Month trend</h3>
       <div className="mb-6 h-64 w-full min-w-0">
         {loading ? (
-          <div className="flex h-full items-center justify-center text-sm text-slate-400">Loading payments…</div>
+          <div className="flex h-full items-center justify-center">
+            <Spinner size={24} label="Loading payments..." />
+          </div>
         ) : monthHasFees ? (
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={daily}>
@@ -256,6 +260,21 @@ export default function PaymentHistorySection() {
           <DataTable
             rows={activeDays}
             empty="No daily totals for this month"
+            mobileRender={(r) => (
+              <MobileCard>
+                <MobileCardHeader
+                  title={formatDate(`${r.date}T00:00:00+05:30`)}
+                  meta={<Badge tone="green">{formatMoney(r.total)}</Badge>}
+                />
+                <MobileCardMeta
+                  items={[
+                    { label: 'Cash', value: formatMoney(r.cash) },
+                    { label: 'Online', value: formatMoney(r.online) },
+                    { label: 'Running total', value: formatMoney(r.increment) },
+                  ]}
+                />
+              </MobileCard>
+            )}
             columns={[
               { key: 'date', header: 'Date', render: (r) => formatDate(`${r.date}T00:00:00+05:30`) },
               { key: 'cash', header: 'Cash', render: (r) => formatMoney(r.cash) },
@@ -274,9 +293,32 @@ export default function PaymentHistorySection() {
         </span>
       </h3>
       {loading ? (
-        <p className="text-sm text-slate-400">Loading transactions…</p>
+        <Spinner size={24} label="Loading transactions..." />
       ) : (
-        <DataTable rows={items} empty="No payments match these filters" columns={paymentColumns} />
+        <DataTable
+          rows={items}
+          empty="No payments match these filters"
+          columns={paymentColumns}
+          mobileRender={(r) => (
+            <MobileCard>
+              <MobileCardHeader
+                title={r.memberId?.name || r.memberSnapshot?.name || 'Deleted member'}
+                subtitle={`${r.memberId?.memberCode || r.memberSnapshot?.memberCode || '—'} · ${formatDateTime(r.paidAt || r.createdAt)}`}
+                meta={methodBadge(r.method)}
+              />
+              <MobileCardMeta
+                items={[
+                  { label: 'Amount', value: formatMoney(r.amount) },
+                  { label: 'Branch', value: r.branchId?.name },
+                  { label: 'Phone', value: r.memberId?.phone || r.memberSnapshot?.phone },
+                  { label: 'Collected by', value: r.collectedBy || (r.recordedByRole === 'TRAINER' ? r.createdByTrainerId?.name || 'Trainer' : 'Admin') },
+                  { label: 'Reference', value: r.reference },
+                  { label: 'Notes', value: r.notes },
+                ]}
+              />
+            </MobileCard>
+          )}
+        />
       )}
       </div>
     </section>

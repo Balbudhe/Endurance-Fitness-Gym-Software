@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { Loader2 } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import Modal from '../common/Modal';
 import FormField from '../forms/FormField';
+import Spinner from '../common/Spinner';
 import { statusBadge } from '../common/Badge';
 import { formatDate } from '../../utils/format';
+import { addPlanDuration, parseIsoDateLocal } from '../../utils/dates';
 import { trainerOptionLabel } from '../../utils/batches';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i;
@@ -31,10 +34,12 @@ export default function EditMemberModal({
   const toast = useToast();
   const [saving, setSaving] = useState(false);
   const [trainers, setTrainers] = useState([]);
+  const [trainersLoading, setTrainersLoading] = useState(false);
   const {
     register,
     handleSubmit,
     reset,
+    watch,
     formState: { errors },
   } = useForm();
 
@@ -45,6 +50,7 @@ export default function EditMemberModal({
       phone: member.phone || '',
       email: member.email || '',
       dateOfBirth: toDateInput(member.dateOfBirth),
+      joiningDate: toDateInput(member.joiningDate),
       gender: member.gender || '',
       address: member.address || '',
       emergencyContact: member.emergencyContact || '',
@@ -65,13 +71,15 @@ export default function EditMemberModal({
     }
     const branchId = member.branchId?._id || member.branchId;
     if (!branchId) return;
+    setTrainersLoading(true);
     api
       .get('/trainers', {
         params: { limit: 100, status: 'active' },
         headers: { 'X-Branch-Id': branchId },
       })
       .then(({ data }) => setTrainers(data.items || []))
-      .catch(() => setTrainers([]));
+      .catch(() => setTrainers([]))
+      .finally(() => setTrainersLoading(false));
   }, [open, member, allowAssignTrainer]);
 
   const onSubmit = async (values) => {
@@ -93,6 +101,9 @@ export default function EditMemberModal({
         remarks: values.remarks || '',
         status: values.status,
       };
+      if (values.joiningDate) {
+        payload.joiningDate = values.joiningDate;
+      }
       if (allowAssignTrainer) {
         payload.assignedTrainerId = values.assignedTrainerId || null;
       }
@@ -110,6 +121,14 @@ export default function EditMemberModal({
 
   if (!member) return null;
 
+  const joiningDateValue = watch('joiningDate');
+  const plan = member.membershipId?.membershipPlanId || null;
+  const nextExpiry = plan ? addPlanDuration(joiningDateValue, plan) : null;
+  const expiryPreview =
+    nextExpiry && nextExpiry !== toDateInput(member.expiryDate)
+      ? `→ New expiry ${formatDate(nextExpiry)} (auto from plan)`
+      : null;
+
   return (
     <Modal open={open} title="Update member" onClose={onClose} wide>
       <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-slate-600">
@@ -118,7 +137,10 @@ export default function EditMemberModal({
         <span>{member.branchId?.name || 'Branch'}</span>
         <span>·</span>
         {statusBadge(member.status === 'inactive' ? 'inactive' : member.membershipStatus || member.status)}
-        <span className="text-slate-400">Expiry {formatDate(member.expiryDate)}</span>
+        <span className="text-slate-400">
+          Expiry {formatDate(member.expiryDate)}
+          {expiryPreview ? <span className="ml-1 font-medium text-brand-700">{expiryPreview}</span> : null}
+        </span>
       </div>
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
@@ -152,6 +174,14 @@ export default function EditMemberModal({
           </FormField>
           <FormField label="Date of birth">
             <input type="date" {...register('dateOfBirth')} />
+          </FormField>
+          <FormField label="Joining date" error={errors.joiningDate?.message}>
+            <input
+              type="date"
+              {...register('joiningDate', {
+                validate: (value) => !value || Boolean(parseIsoDateLocal(value)) || 'Enter a correct joining date',
+              })}
+            />
           </FormField>
           <FormField label="Gender">
             <select {...register('gender')}>
@@ -198,14 +228,18 @@ export default function EditMemberModal({
           </FormField>
           {allowAssignTrainer ? (
             <FormField label="Assigned trainer">
-              <select {...register('assignedTrainerId')}>
-                <option value="">Select trainer</option>
-                {trainers.map((t) => (
-                  <option key={t._id} value={t._id}>
-                    {trainerOptionLabel(t)}
-                  </option>
-                ))}
-              </select>
+              {trainersLoading ? (
+                <Spinner size={16} label="Loading trainers..." className="py-2.5" />
+              ) : (
+                <select {...register('assignedTrainerId')}>
+                  <option value="">Select trainer</option>
+                  {trainers.map((t) => (
+                    <option key={t._id} value={t._id}>
+                      {trainerOptionLabel(t)}
+                    </option>
+                  ))}
+                </select>
+              )}
             </FormField>
           ) : null}
         </div>
@@ -223,7 +257,14 @@ export default function EditMemberModal({
             disabled={saving}
             className="flex-[1.4] rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-medium text-white disabled:opacity-60"
           >
-            {saving ? 'Saving...' : 'Save changes'}
+            {saving ? (
+              <>
+                <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                Saving...
+              </>
+            ) : (
+              'Save changes'
+            )}
           </button>
         </div>
       </form>

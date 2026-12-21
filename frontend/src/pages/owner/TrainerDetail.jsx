@@ -14,6 +14,7 @@ import { formatDate, formatDateTime } from '../../utils/format';
 import AuthImage from '../../components/common/AuthImage';
 import AttendanceLocation from '../../components/attendance/AttendanceLocation';
 import AttendanceStatus from '../../components/attendance/AttendanceStatus';
+import MobileCard, { MobileCardHeader, MobileCardMeta } from '../../components/mobile/MobileCard';
 import { batchesToState, emptyBatchState, stateToBatches, validateBatchState } from '../../utils/batches';
 
 export default function TrainerDetail() {
@@ -150,6 +151,17 @@ export default function TrainerDetail() {
       <h2 className="mb-3 mt-8 text-sm font-semibold">Admission history</h2>
       <DataTable
         rows={data.admissionHistory}
+        mobileRender={(r) => (
+          <MobileCard>
+            <MobileCardHeader title={r.name || 'Member'} subtitle={r.branchId?.name} />
+            <MobileCardMeta
+              items={[
+                { label: 'Date', value: formatDate(r.createdAt) },
+                { label: 'Assigned Trainer', value: r.assignedTrainerId?.name || '—' },
+              ]}
+            />
+          </MobileCard>
+        )}
         columns={[
           { key: 'name', header: 'Member' },
           { key: 'branch', header: 'Branch', render: (r) => r.branchId?.name },
@@ -160,6 +172,30 @@ export default function TrainerDetail() {
       <h2 className="mb-3 mt-8 text-sm font-semibold">Attendance history</h2>
       <DataTable
         rows={data.attendanceHistory}
+        mobileRender={(r) => (
+          <MobileCard>
+            <MobileCardHeader
+              title={formatDate(r.date)}
+              subtitle={r.branchId?.name}
+              meta={<AttendanceStatus row={r} />}
+            />
+            <MobileCardMeta
+              items={[
+                { label: 'Check In', value: formatDateTime(r.checkInTime) },
+                { label: 'Check Out', value: formatDateTime(r.checkOutTime) },
+                { label: 'Working Hours', value: r.workingHours || '—' },
+                { label: 'Photo', value: r.checkInPhoto ? 'Captured' : 'None' },
+              ]}
+            />
+            {r.checkInPhoto ? (
+              <AuthImage
+                src={r.checkInPhoto}
+                alt={`${r.trainerId?.name || 'Trainer'} check-in photo`}
+                className="mt-3 h-32 w-full rounded-xl object-cover"
+              />
+            ) : null}
+          </MobileCard>
+        )}
         columns={[
           { key: 'date', header: 'Date', render: (r) => formatDate(r.date) },
           { key: 'branch', header: 'Branch', render: (r) => r.branchId?.name },
@@ -167,7 +203,7 @@ export default function TrainerDetail() {
             key: 'in',
             header: 'Check In',
             render: (r) => (
-              <div className="min-w-[180px]">
+              <div className="min-w-0 sm:min-w-[180px]">
                 <div>{formatDateTime(r.checkInTime)}</div>
                 <AttendanceLocation location={r.checkInLocation} compact />
               </div>
@@ -177,7 +213,7 @@ export default function TrainerDetail() {
             key: 'out',
             header: 'Check Out',
             render: (r) => (
-              <div className="min-w-[180px]">
+              <div className="min-w-0 sm:min-w-[180px]">
                 <div>{formatDateTime(r.checkOutTime)}</div>
                 <AttendanceLocation location={r.checkOutLocation} compact />
               </div>

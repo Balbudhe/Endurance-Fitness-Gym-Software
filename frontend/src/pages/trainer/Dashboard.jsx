@@ -43,7 +43,7 @@ export default function TrainerDashboard() {
         </Link>
       </div> */}
 
-      <div className="grid grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <StatCard label="My admissions" value={mine.myAdmissions} />
         <StatCard label="My members" value={mine.myMembers} />
         <StatCard label="Expiring soon" value={mine.myExpiring} />
