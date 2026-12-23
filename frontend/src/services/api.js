@@ -22,6 +22,7 @@ const notifyUnexpectedLogout = (token, reason) => {
 
 const api = axios.create({
   baseURL: getApiBaseUrl(),
+  timeout: 60000,
 });
 
 api.interceptors.request.use((config) => {
@@ -35,14 +36,21 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+const AUTH_PUBLIC_PATHS = ['/auth/login', '/auth/signup', '/auth/forgot-password', '/auth/reset-password'];
+
+const isAuthPublicPath = (url) => AUTH_PUBLIC_PATHS.some((p) => String(url).includes(p));
+
 api.interceptors.response.use(
   (res) => res,
   (error) => {
     const url = String(error.config?.url || '');
-    if (url.includes('/unexpected-logout')) {
+    if (url.includes('/unexpected-logout') || isAuthPublicPath(url)) {
       return Promise.reject(error);
     }
-    if (error.response?.status === 401) {
+    // A missing response means a network/CORS/proxy failure, not an auth
+    // failure. Clearing the session here would log users out whenever the
+    // API restarts mid-request (common right after a deploy).
+    if (error.response?.status === 401 && localStorage.getItem('token')) {
       const path = window.location.pathname;
       if (!path.startsWith('/login') && !path.startsWith('/signup')) {
         const token = localStorage.getItem('token');

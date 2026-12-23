@@ -36,7 +36,20 @@ const auth = async (req, res, next) => {
     await attachUserFromToken(req, readToken(req));
     next();
   } catch (error) {
-    return res.status(401).json({ message: error.message || 'Invalid or expired token' });
+    // Only genuine token problems may force a logout. Transient failures
+    // (database hiccups, gym lookup crashes during a deploy restart) must
+    // surface as 500s, never as 401s that log the user out.
+    if (
+      error?.name === 'TokenExpiredError' ||
+      error?.name === 'JsonWebTokenError' ||
+      error?.name === 'NotBeforeError'
+    ) {
+      return res.status(401).json({ message: 'Invalid or expired token' });
+    }
+    if (error?.statusCode === 401) {
+      return res.status(401).json({ message: error.message || 'Authentication failed' });
+    }
+    next(error);
   }
 };
 
@@ -45,7 +58,15 @@ const allowExpiredAuth = async (req, res, next) => {
     await attachUserFromToken(req, readToken(req), { ignoreExpiration: true });
     next();
   } catch (error) {
-    return res.status(401).json({ message: error.message || 'Invalid or expired token' });
+    if (
+      error?.name === 'TokenExpiredError' ||
+      error?.name === 'JsonWebTokenError' ||
+      error?.name === 'NotBeforeError' ||
+      error?.statusCode === 401
+    ) {
+      return res.status(401).json({ message: error.message || 'Invalid token' });
+    }
+    next(error);
   }
 };
 

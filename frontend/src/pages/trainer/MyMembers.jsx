@@ -20,9 +20,9 @@ import { canSendMembershipReminder } from '../../utils/membershipReminder';
 import { formatDate, initials, cn } from '../../utils/format';
 
 const VIEW_OPTIONS = [
+  { id: 'branch', label: 'My branch' },
   { id: 'assigned', label: 'Assigned to me' },
   { id: 'added', label: 'Added by me' },
-  { id: 'branch', label: 'My branch' },
 ];
 
 function MemberPhoto({ member, className = 'h-10 w-10 rounded-full object-cover', onOpen }) {
@@ -73,7 +73,7 @@ export default function MyMembers({ status = '' }) {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [healthIssueFilter, setHealthIssueFilter] = useState('');
-  const [mine, setMine] = useState('assigned');
+  const [mine, setMine] = useState('branch');
   const [selected, setSelected] = useState(null);
   const [renewing, setRenewing] = useState(null);
   const [lightbox, setLightbox] = useState(null);
@@ -84,21 +84,21 @@ export default function MyMembers({ status = '' }) {
     if (status === 'active') {
       return {
         title: 'Active memberships',
-        subtitle: 'Members with an active plan in your scope',
+        subtitle: 'Every active membership in your branch',
         eyebrow: 'Memberships',
       };
     }
     if (status === 'expiring') {
       return {
         title: 'Expiring soon',
-        subtitle: 'Memberships ending within the next 7 days',
+        subtitle: 'Memberships in your branch ending within the next 7 days',
         eyebrow: 'Memberships',
       };
     }
     if (status === 'expired') {
       return {
         title: 'Expired memberships',
-        subtitle: 'Members whose plans have already ended',
+        subtitle: 'Members in your branch whose plans have already ended',
         eyebrow: 'Memberships',
       };
     }
@@ -129,8 +129,6 @@ export default function MyMembers({ status = '' }) {
         if (!status) {
           if (mine === 'assigned') params.assignedTrainerId = user.trainerId;
           if (mine === 'added') params.createdByTrainerId = user.trainerId;
-        } else {
-          params.assignedTrainerId = user.trainerId;
         }
         const { data } = await api.get('/members', { params });
         setRows(data.items || []);

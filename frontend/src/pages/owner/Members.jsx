@@ -57,6 +57,7 @@ export default function OwnerMembers() {
     expiringDays: preset.expiringDays || '7',
     expiredSince: '',
     expiryOn: '',
+    branchId: '',
     from: '',
     to: '',
   });
@@ -69,18 +70,20 @@ export default function OwnerMembers() {
 
   useEffect(() => {
     setPage(1);
-  }, [search, filters.createdByTrainerId, filters.assignedTrainerId, filters.status, filters.expiringDays, filters.expiredSince, filters.expiryOn, filters.from, filters.to, selectedBranch]);
+  }, [search, filters.createdByTrainerId, filters.assignedTrainerId, filters.branchId, filters.status, filters.expiringDays, filters.expiredSince, filters.expiryOn, filters.from, filters.to, selectedBranch]);
 
   useEffect(() => {
     api.get('/trainers', { params: { limit: 100 } }).then(({ data }) => setTrainers(data.items || []));
-    api.get('/reports/dashboard').then(({ data }) => {
+    api.get('/reports/dashboard', {
+      params: selectedBranch === 'ALL' && filters.branchId ? { branchId: filters.branchId } : {},
+    }).then(({ data }) => {
       setKpi({
         activeMembers: data?.stats?.activeMembers || 0,
         expiringSoon: data?.stats?.expiringSoon || 0,
         expired: data?.stats?.expired || 0,
       });
     }).catch(() => {});
-  }, [selectedBranch]);
+  }, [selectedBranch, filters.branchId]);
 
   const params = useMemo(() => {
     const p = { page, limit: 20 };
@@ -91,6 +94,7 @@ export default function OwnerMembers() {
     if (filters.status === 'expiring') p.expiringDays = filters.expiringDays;
     if (filters.status === 'expired' && filters.expiredSince) p.expiredSince = filters.expiredSince;
     if (filters.expiryOn) p.expiryOn = filters.expiryOn;
+    if (selectedBranch === 'ALL' && filters.branchId) p.branchId = filters.branchId;
     if (filters.from) p.from = filters.from;
     if (filters.to) p.to = filters.to;
     return p;
@@ -104,7 +108,9 @@ export default function OwnerMembers() {
 
   const reloadKpi = async () => {
     try {
-      const { data } = await api.get('/reports/dashboard');
+      const branchParams =
+        selectedBranch === 'ALL' && filters.branchId ? { branchId: filters.branchId } : {};
+      const { data } = await api.get('/reports/dashboard', { params: branchParams });
       setKpi({
         activeMembers: data?.stats?.activeMembers || 0,
         expiringSoon: data?.stats?.expiringSoon || 0,
@@ -217,6 +223,12 @@ export default function OwnerMembers() {
             autoComplete="off"
           />
         </FilterField>
+        <FilterField label="Branch">
+          <select value={selectedBranch === 'ALL' ? filters.branchId : ''} disabled={selectedBranch !== 'ALL'} onChange={(e) => setFilters({ ...filters, branchId: e.target.value })}>
+            <option value="">{selectedBranch === 'ALL' ? 'All branches' : 'Scoped by header branch'}</option>
+            {branches.map((b) => <option key={b._id} value={b._id}>{b.name}</option>)}
+          </select>
+        </FilterField>
         <FilterField label="Added By Trainer">
           <select value={filters.createdByTrainerId} onChange={(e) => setFilters({ ...filters, createdByTrainerId: e.target.value })}>
             <option value="">All</option>
@@ -306,6 +318,7 @@ export default function OwnerMembers() {
                 />
                 <MobileCardMeta
                   items={[
+                    { label: 'Branch', value: r.branchId?.name },
                     { label: 'Plan', value: r.membershipId?.membershipPlanId?.name },
                     { label: 'Expiry', value: formatDate(r.expiryDate) },
                   ]}
@@ -380,6 +393,7 @@ export default function OwnerMembers() {
                 ),
               },
               { key: 'phone', header: 'Phone' },
+              { key: 'branch', header: 'Branch', render: (r) => r.branchId?.name || '—' },
               { key: 'plan', header: 'Membership', render: (r) => r.membershipId?.membershipPlanId?.name || '—' },
               { key: 'exp', header: 'Expiry', render: (r) => formatDate(r.expiryDate) },
               { key: 'status', header: 'Status', render: (r) => statusBadge(r.status === 'inactive' ? 'inactive' : r.membershipStatus || r.status) },

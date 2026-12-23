@@ -49,17 +49,23 @@ const assertInsideBranch = ({ branch, currentLocation, actionLabel }) => {
     error.statusCode = 400;
     throw error;
   }
-  const { outside, distance, radius } = isOutsideGeofence(
+  const { outside, distance, radius, gpsAccuracyMeters } = isOutsideGeofence(
     geofence.location,
     currentLocation,
     geofence.geofenceMeters
   );
   if (outside) {
     const error = new Error(
-      `You are outside the branch area (${Math.round(distance)} m away). Stay within ${Math.round(radius)} m of ${branch.name} to ${actionLabel.toLowerCase()}.`
+      `You are outside the branch area (${Math.round(distance)} m away, GPS ±${Math.round(
+        gpsAccuracyMeters || 0
+      )} m). Stay within ${Math.round(radius)} m of ${branch.name} to ${actionLabel.toLowerCase()}. If you are at the branch, retry GPS near a window or outdoors.`
     );
     error.statusCode = 400;
-    error.payload = { distanceMeters: distance, geofenceMeters: radius };
+    error.payload = {
+      distanceMeters: distance,
+      geofenceMeters: radius,
+      gpsAccuracyMeters: gpsAccuracyMeters || null,
+    };
     throw error;
   }
   return { geofence, distance, radius };
@@ -352,8 +358,7 @@ exports.locationPing = asyncHandler(async (req, res) => {
   const anchor = geofence?.location || item.checkInLocation;
   const fenceMeters = geofence?.geofenceMeters || GEOFENCE_METERS;
   const { outside, distance, radius } = isOutsideGeofence(anchor, current, fenceMeters);
-  const wasOutside = !!item.outsideGym;
-  item.outsideGym = outside;
+  const wasOutside = !!item.outsideGym;  item.outsideGym = outside;
 
   let alertSent = false;
   if (outside && anchor) {

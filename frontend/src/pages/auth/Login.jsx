@@ -37,7 +37,11 @@ export default function Login() {
       navigate(next.role === 'OWNER' ? '/owner/dashboard' : '/trainer/dashboard');
     } catch (error) {
       haptic(40);
-      toast.push(error.response?.data?.message || 'Login failed', 'error');
+      const status = error.response?.status;
+      const message = !error.response || status === 408 || status >= 500
+        ? 'Server is starting up. Please try again in a moment.'
+        : error.response?.data?.message || 'Login failed';
+      toast.push(message, 'error');
     } finally {
       setSubmitting(false);
     }

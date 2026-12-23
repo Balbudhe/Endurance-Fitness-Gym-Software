@@ -74,13 +74,18 @@ const isOutsideGeofence = (anchorLocation, currentLocation, geofenceMeters = GEO
   const distance = distanceMeters(anchorLocation, currentLocation);
   const baseRadius = Number(geofenceMeters) > 0 ? Number(geofenceMeters) : GEOFENCE_METERS;
   if (distance == null) return { outside: false, distance: null, radius: baseRadius };
-  // Keep alert threshold near the configured radius; allow only a small GPS cushion.
-  const accuracyCushion = Math.min(
-    30,
-    ((Number(anchorLocation.accuracy) || 0) + (Number(currentLocation.accuracy) || 0)) / 4
-  );
+  // GPS uncertainty explains most "at the branch but flagged far" failures:
+  // honour the reported accuracy circle of both fixes, capped so the fence stays meaningful.
+  const anchorAccuracy = Number(anchorLocation?.accuracy) || 0;
+  const currentAccuracy = Number(currentLocation?.accuracy) || 0;
+  const accuracyCushion = Math.min(250, anchorAccuracy + currentAccuracy);
   const radius = baseRadius + accuracyCushion;
-  return { outside: distance > radius, distance, radius };
+  return {
+    outside: distance > radius,
+    distance,
+    radius,
+    gpsAccuracyMeters: currentAccuracy || null,
+  };
 };
 
 const isOutsideCheckInArea = (checkInLocation, currentLocation, geofenceMeters = GEOFENCE_METERS) =>

@@ -3,6 +3,7 @@ const { getPlatformConnection } = require('../../config/platformDatabase');
 
 const gymSchema = new Schema(
   {
+    scopeEnsuredAt: { type: Date, default: null },
     name: { type: String, required: true, trim: true },
     slug: { type: String, required: true, lowercase: true, trim: true },
     ownerName: { type: String, required: true, trim: true },

@@ -1,5 +1,16 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
+
+const assertJwtSecret = (context) => {
+  if (process.env.JWT_SECRET) return true;
+  console.error(
+    `[config] JWT_SECRET is missing (${context}). Set a stable value in the deployment environment. ` +
+      'A missing or rotating secret makes jsonwebtoken reject every request with 401, ' +
+      'which logs users out as soon as they open a module.'
+  );
+  return false;
+};
+
 const express = require('express');
 const cors = require('cors');
 const { connectPlatform, disconnectPlatform } = require('./config/platformDatabase');
@@ -66,6 +77,7 @@ const startBackgroundJobs = () => {
 const initApp = () => {
   if (!initPromise) {
     initPromise = (async () => {
+      assertJwtSecret('server init');
       ensureDir(uploadRoot());
       await connectPlatform();
       registerGymModels(await getGymConnection());
@@ -78,6 +90,18 @@ const initApp = () => {
   return initPromise;
 };
 
+app.get('/api/health', (req, res) => res.json({ ok: true }));
+
+// Prewarm endpoint for uptime pings right after a deploy. Registering these
+// before the init guard lets platforms keep the instance warm so the first
+// real login does not pay the cold-start database cost.
+app.get('/api/warm', (req, res) => {
+  initApp()
+    .then(() => startBackgroundJobs())
+    .catch(() => {});
+  res.json({ ok: true, warming: true });
+});
+
 app.use((req, res, next) => {
   initApp()
     .then(() => {
@@ -86,8 +110,6 @@ app.use((req, res, next) => {
     })
     .catch(next);
 });
-
-app.get('/api/health', (req, res) => res.json({ ok: true }));
 
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/branches', require('./routes/branchRoutes'));
@@ -118,6 +140,7 @@ app.use((err, req, res, next) => {
 const PORT = process.env.PORT || 5000;
 
 const start = async () => {
+  if (!assertJwtSecret('server start')) process.exit(1);
   await initApp();
   app.listen(PORT, () => {
     console.log(`Gym SaaS API running on port ${PORT}`);

@@ -68,3 +68,25 @@ export const getPrecisePosition = ({ timeoutMs = 22000, targetAccuracy = 35 } = 
       else finish(null);
     }, timeoutMs);
   });
+
+export const distanceMetersBetween = (from, to) => {
+  if (
+    !from ||
+    !to ||
+    !Number.isFinite(from.lat) ||
+    !Number.isFinite(from.lng) ||
+    !Number.isFinite(to.lat) ||
+    !Number.isFinite(to.lng)
+  ) {
+    return null;
+  }
+  const toRadLocal = (value) => (value * Math.PI) / 180;
+  const earthRadius = 6371000;
+  const dLat = toRadLocal(to.lat - from.lat);
+  const dLng = toRadLocal(to.lng - from.lng);
+  const lat1 = toRadLocal(from.lat);
+  const lat2 = toRadLocal(to.lat);
+  const haversine =
+    Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  return 2 * earthRadius * Math.asin(Math.min(1, Math.sqrt(haversine)));
+};

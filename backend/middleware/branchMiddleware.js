@@ -11,7 +11,9 @@ const branchScope = async (req, res, next) => {
       return next();
     }
 
-    const selected = req.headers['x-branch-id'] || req.query.branchId;
+    const headerBranch = req.headers['x-branch-id'];
+    const selected =
+      headerBranch && headerBranch !== 'ALL' ? headerBranch : req.query.branchId;
     if (!selected || selected === 'ALL') {
       req.branchId = null;
       req.branchFilter = {};

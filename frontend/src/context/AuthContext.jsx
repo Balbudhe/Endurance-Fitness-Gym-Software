@@ -30,11 +30,16 @@ export const AuthProvider = ({ children }) => {
         const { data } = await api.get('/auth/me');
         setUser(data.user);
         localStorage.setItem('user', JSON.stringify(data.user));
-      } catch {
-        setUser(null);
-        setToken(null);
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
+      } catch (error) {
+        // Drop the session only for a definitive auth rejection. Network,
+        // 5xx, or deploy-restart failures keep the stored session so the
+        // user is not logged out the moment they open a module.
+        if (error.response?.status === 401) {
+          setUser(null);
+          setToken(null);
+          localStorage.removeItem('token');
+          localStorage.removeItem('user');
+        }
       } finally {
         setLoading(false);
       }
@@ -50,7 +55,21 @@ export const AuthProvider = ({ children }) => {
   };
 
   const login = async (payload) => {
-    const { data } = await api.post('/auth/login', payload);
+    const attempt = () =>
+      api.post('/auth/login', {
+        email: String(payload?.email || '').trim(),
+        password: payload?.password,
+      });
+    let { data } = await attempt().catch(async (error) => {
+      const status = error.response?.status;
+      const retryable = !error.response || status === 408 || status === 429 || status >= 500;
+      if (!retryable) throw error;
+      // Cold-start / deploy-restart blip: the first request can die on a
+      // proxy timeout while the backend connects to the database. Retry
+      // once on the then-warm instance instead of reporting bad credentials.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      return attempt();
+    });
     persist(data.token, data.user);
     return data.user;
   };

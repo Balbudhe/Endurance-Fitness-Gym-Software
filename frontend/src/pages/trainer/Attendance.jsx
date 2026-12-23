@@ -20,7 +20,7 @@ import Skeleton from '../../components/common/Skeleton';
 import { statusBadge } from '../../components/common/Badge';
 import { cn } from '../../utils/format';
 import { dateToHhmm, formatBatchRange, formatTime12 } from '../../utils/batches';
-import { getPrecisePosition } from '../../utils/geolocation';
+import { getPrecisePosition, distanceMetersBetween } from '../../utils/geolocation';
 import { haptic } from '../../utils/haptics';
 
 const IST = 'Asia/Kolkata';
@@ -410,11 +410,41 @@ export default function TrainerAttendancePage() {
     detectLocation().catch(() => {});
   };
 
+  const branchLocation = todayData?.branchLocation || null;
+  const geofenceMeters = todayData?.geofenceMeters || 200;
+
+  const gpsAllowanceFor = (position) =>
+    geofenceMeters +
+    Math.min(250, (Number(position?.accuracy) || 0) + (Number(branchLocation?.accuracy) || 0));
+
   const submit = async (blob) => {
-    let position = locationState.status === 'ready' ? locationState : null;
-    if (!position) {
+    // Always take a fresh precise fix right before saving: the fix captured when the
+    // camera opened can be coarse or minutes old, which fails the branch geofence
+    // even when the trainer is standing inside it.
+    let position = null;
+    try {
       position = await detectLocation();
+    } catch (error) {
+      toast.push(error.message || 'Could not get GPS location', 'error');
+      throw error;
     }
+
+    const distance = branchLocation ? distanceMetersBetween(position, branchLocation) : null;
+    const allowance = gpsAllowanceFor(position);
+    if (distance != null && distance > allowance) {
+      toast.push(
+        `GPS reads about ${Math.round(distance)} m away (±${Math.round(
+          position.accuracy || 0
+        )} m). Refreshing location — keep the phone still.`,
+        'error'
+      );
+      try {
+        position = await detectLocation();
+      } catch {
+        /* keep the first fix and let the server decide */
+      }
+    }
+
     const form = new FormData();
     form.append('photo', blob, 'capture.jpg');
     form.append('latitude', String(position.lat));
@@ -544,11 +574,23 @@ export default function TrainerAttendancePage() {
     ? batches.map((b) => `${formatBatchRange(b)} (min ${formatDuration(requiredForBatch(b))})`).join(', ')
     : 'No batch hours assigned';
 
+  const liveDistance =
+    locationState.status === 'ready' && branchLocation
+      ? distanceMetersBetween(locationState, branchLocation)
+      : null;
+  const liveAllowance = locationState.status === 'ready' ? gpsAllowanceFor(locationState) : null;
+  const distanceLooksWrong =
+    liveDistance != null && liveAllowance != null && liveDistance > liveAllowance;
+
   const locationHelper =
     locationState.status === 'loading'
       ? 'Getting GPS… keep location on and wait near a window.'
       : locationState.status === 'ready'
-        ? `GPS ready (±${Math.round(locationState.accuracy || 0)}m). Confirm to save.`
+        ? `GPS ready (±${Math.round(locationState.accuracy || 0)}m)${
+            liveDistance != null
+              ? ` · about ${Math.round(liveDistance)} m from the branch (limit ${Math.round(liveAllowance)} m)`
+              : ''
+          }${distanceLooksWrong ? ' — if you are at the branch, refresh GPS before saving.' : '. Confirm to save.'}`
         : locationState.status === 'error'
           ? locationState.message
           : 'Your GPS location will be saved with this selfie.';
@@ -694,9 +736,11 @@ export default function TrainerAttendancePage() {
         confirmLabel={
           locationState.status === 'error'
             ? 'Retry GPS & save'
-            : camera === 'in'
-              ? 'Confirm & save check-in'
-              : 'Confirm & save check-out'
+            : distanceLooksWrong
+              ? 'Refresh GPS & save'
+              : camera === 'in'
+                ? 'Confirm & save check-in'
+                : 'Confirm & save check-out'
         }
         onClose={() => {
           setCamera(null);

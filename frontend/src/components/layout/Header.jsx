@@ -115,12 +115,13 @@ export default function Header({ onMenu, mobileApp = false }) {
           {isOwner ? <OwnerNotificationBell /> : null}
 
           {isOwner ? (
-            <label className="hidden max-w-[200px] items-center gap-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-3 py-2 text-sm sm:flex">
-              <span className="text-[var(--text-primary)]">Branch</span>
+            <label className="hidden min-w-0 items-center gap-2 rounded-xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-2.5 py-2 text-sm sm:flex sm:max-w-[260px] sm:px-3">
+              <span className="hidden shrink-0 text-[var(--text-primary)] md:inline">Branch</span>
               <select
-                className="min-h-0 border-0 bg-[var(--surface-elevated)] p-0 text-[var(--text-primary)] shadow-none focus:ring-0"
+                className="min-h-0 w-full min-w-0 max-w-[9rem] truncate border-0 bg-transparent p-0 text-sm text-[var(--text-primary)] shadow-none focus:ring-0 lg:max-w-[11rem]"
                 value={branch.selectedBranch}
                 onChange={(e) => branch.selectBranch(e.target.value)}
+                aria-label="Select branch"
               >
                 <option value="ALL">All Branches</option>
                 {branch.branches.map((item) => (
@@ -129,7 +130,7 @@ export default function Header({ onMenu, mobileApp = false }) {
                   </option>
                 ))}
               </select>
-              <ChevronsUpDown size={14} className="text-[var(--text-primary)]" />
+              <ChevronsUpDown size={14} className="shrink-0 text-[var(--text-primary)]" />
             </label>
           ) : null}
 
@@ -154,10 +155,10 @@ export default function Header({ onMenu, mobileApp = false }) {
         </div>
       </div>
 
-      {isOwner && mobileApp ? (
-        <div className="mt-3 sm:hidden">
+      {isOwner ? (
+        <div className="mt-3 w-full sm:hidden">
           <select
-            className="w-full rounded-xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] text-sm text-[var(--text-primary)] shadow-none"
+            className="w-full rounded-xl border border-[var(--surface-border)] bg-[var(--surface-elevated)] px-3 py-2.5 text-sm text-[var(--text-primary)] shadow-none"
             value={branch.selectedBranch}
             onChange={(e) => branch.selectBranch(e.target.value)}
             aria-label="Select branch"
